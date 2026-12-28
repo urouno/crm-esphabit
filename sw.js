@@ -1,4 +1,4 @@
-const CACHE = 'crm-esphabit-v1';
+const CACHE = 'crm-esphabit-v2';
 const ASSETS = [
   './',
   './index.html',
@@ -29,7 +29,6 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  // No cachear peticiones al puente de Google Apps Script
   if (url.hostname.includes('script.google.com') || url.hostname.includes('googleusercontent.com')) {
     return;
   }

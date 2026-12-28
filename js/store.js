@@ -1,10 +1,10 @@
 /**
- * Capa de estado, permisos por rol, borradores, modo demo y sincronización Google Sheets.
+ * Capa de estado, permisos por rol, catálogos personalizables, borradores y sincronización Google Sheets.
  */
 window.CRMStore = (function () {
   const KEYS = {
-    mode: 'crm_esphabit_mode',          // 'demo' | 'sheets'
-    demoDb: 'crm_esphabit_demo_db_v1',
+    mode: 'crm_esphabit_mode',
+    demoDb: 'crm_esphabit_demo_db_v2',
     sheetsUrl: 'crm_esphabit_sheets_url',
     sheetsPin: 'crm_esphabit_sheets_pin',
     demoUserId: 'crm_esphabit_demo_uid',
@@ -13,41 +13,28 @@ window.CRMStore = (function () {
     drafts: 'crm_esphabit_drafts_v1'
   };
 
-  const ETAPAS = [
-    'Nuevo',
-    'Contactado',
-    'Precalificado',
-    'Cita agendada',
-    'En expediente',
-    'Apartado',
-    'Escriturado',
-    'Perdido / Descartado'
-  ];
+  const DEFAULTS = {
+    etapas: ['Nuevo', 'Contactado', 'Precalificado', 'Cita agendada', 'En expediente', 'Apartado', 'Escriturado', 'Perdido / Descartado'],
+    etapas_criticas: ['Precalificado', 'En expediente', 'Apartado', 'Escriturado', 'Perdido / Descartado'],
+    calificaciones: ['Caliente', 'Tibio', 'Frío', 'Sin definir'],
+    origenes: ['Meta Ads WhatsApp', 'Messenger', 'Facebook', 'Instagram', 'Referido', 'Físico / Guardia', 'Cambaceo', 'Recontacto', 'Otro'],
+    tipos_credito: ['Infonavit', 'Fovissste', 'Cofinavit', 'Bancario', 'Contado', 'Por definir'],
+    estatus_cita: ['Sin cita', 'Agendada', 'Confirmada', 'Realizada', 'Reagendada', 'No asistió'],
+    estatus_venta: ['Apartado', 'En trámite de crédito', 'Listo para firma', 'Escriturado', 'Cancelado'],
+    motivos_perdida: ['No alcanza monto', 'Sin puntos Infonavit', 'Ya compró en otro lado', 'Sin respuesta', 'Desinterés', 'Busca otra zona', 'Buró / MOP', 'Número equivocado', 'Otro']
+  };
 
-  // Procesos importantes: solo Coordinador o Dirección pueden cambiar hacia estas etapas
-  const ETAPAS_CRITICAS = [
-    'Precalificado',
-    'En expediente',
-    'Apartado',
-    'Escriturado',
-    'Perdido / Descartado'
-  ];
-
-  const CALIFICACIONES = ['Caliente', 'Tibio', 'Frío', 'Sin definir'];
-  const ORIGENES = [
-    'Meta Ads WhatsApp', 'Messenger', 'Facebook', 'Instagram',
-    'Referido', 'Físico / Guardia', 'Cambaceo', 'Recontacto', 'Otro'
-  ];
-  const TIPOS_CREDITO = ['Infonavit', 'Fovissste', 'Cofinavit', 'Bancario', 'Contado', 'Por definir'];
-  const ESTATUS_CITA = ['Sin cita', 'Agendada', 'Confirmada', 'Realizada', 'Reagendada', 'No asistió'];
-  const ESTATUS_VENTA = ['Apartado', 'En trámite de crédito', 'Listo para firma', 'Escriturado', 'Cancelado'];
-  const MOTIVOS_PERDIDA = [
-    'No alcanza monto', 'Sin puntos Infonavit', 'Ya compró en otro lado',
-    'Sin respuesta', 'Desinterés', 'Busca otra zona', 'Buró / MOP', 'Número equivocado', 'Otro'
-  ];
   const TIPOS_SEGUIMIENTO = [
     'WhatsApp', 'Llamada', 'Visita', 'Precalificación',
     'Documentación', 'Apartado', 'Escrituración', 'Nota interna'
+  ];
+
+  const MOTIVOS_APOYO = [
+    'Precalificación Infonavit',
+    'Integración de expediente',
+    'Apoyo en cierre / apartado',
+    'Cotización o crédito especial',
+    'Trámite de escrituración'
   ];
 
   let state = {
@@ -65,14 +52,14 @@ window.CRMStore = (function () {
       prospectos: [],
       seguimientos: [],
       ventas: [],
+      catalogos: [],
       turno_coordinador_idx: 0
     }
   };
 
   const listeners = new Set();
   const notify = () => listeners.forEach((fn) => fn(state));
-
-  function clone(obj) { return JSON.parse(JSON.stringify(obj)); }
+  const clone = (obj) => JSON.parse(JSON.stringify(obj));
 
   function nowDate() {
     const d = new Date();
@@ -124,10 +111,20 @@ window.CRMStore = (function () {
     notify();
   }
 
+  // ---- Catálogos dinámicos (editables desde Ajustes y Google Sheets) ----
+  function getCatalogo(clave) {
+    const row = (state.data.catalogos || []).find((c) => c.clave === clave);
+    if (row && row.valores) {
+      const arr = String(row.valores).split('|').map((s) => s.trim()).filter(Boolean);
+      if (arr.length) return arr;
+    }
+    return (DEFAULTS[clave] || []).slice();
+  }
+
   // ---- Permisos por rol ----
   function isAdmin(user) {
     const u = user || state.currentUser;
-    return !!u && (String(u.rol).includes('Admin') || String(u.rol).includes('Dirección'));
+    return !!u && (String(u.rol).includes('Admin') || String(u.rol).includes('Dirección') || String(u.rol).includes('Gerente'));
   }
 
   function isCoord(user) {
@@ -140,19 +137,17 @@ window.CRMStore = (function () {
     return !!u && !isAdmin(u) && !isCoord(u);
   }
 
-  function canEditCriticalStage(user) {
-    return isAdmin(user) || isCoord(user);
+  function canEditCriticalStage(user) { return isAdmin(user) || isCoord(user); }
+  function canManageSettings(user) { return isAdmin(user); }
+  function canManageVentas(user) { return isAdmin(user) || isCoord(user); }
+
+  function getMyAsesores(coordId) {
+    const cid = coordId || (isCoord() ? state.currentUser.id : '');
+    const active = state.data.equipo.filter((u) => u.rol === 'Asesor' && String(u.activo).toLowerCase() !== 'no');
+    if (cid) return active.filter((u) => u.coordinador_id === cid);
+    return active;
   }
 
-  function canManageSettings(user) {
-    return isAdmin(user);
-  }
-
-  function canManageVentas(user) {
-    return isAdmin(user) || isCoord(user);
-  }
-
-  // Filtra registros visibles según el rol activo + filtro global de desarrollo
   function getVisibleDesarrollos() {
     const u = state.currentUser;
     if (!u || isAdmin(u) || !u.desarrollos || u.desarrollos === 'Todos') {
@@ -192,7 +187,7 @@ window.CRMStore = (function () {
     return list;
   }
 
-  // ---- Conexión Google Sheets (Apps Script) ----
+  // ---- Conexión Google Sheets ----
   async function apiPost(action, payload) {
     const res = await fetch(state.sheetsUrl, {
       method: 'POST',
@@ -225,6 +220,7 @@ window.CRMStore = (function () {
         prospectos: json.prospectos || [],
         seguimientos: json.seguimientos || [],
         ventas: json.ventas || [],
+        catalogos: json.catalogos || [],
         turno_coordinador_idx: 0
       };
       state.lastSync = new Date();
@@ -254,9 +250,7 @@ window.CRMStore = (function () {
     state.mode = 'demo';
     state.syncError = null;
     localStorage.setItem(KEYS.mode, 'demo');
-    if (resetData) {
-      localStorage.removeItem(KEYS.demoDb);
-    }
+    if (resetData) localStorage.removeItem(KEYS.demoDb);
     state.data = loadDemoData();
     state.currentUser = state.data.equipo[0];
     localStorage.setItem(KEYS.demoUserId, state.currentUser.id);
@@ -279,16 +273,23 @@ window.CRMStore = (function () {
     notify();
   }
 
-  // ---- Operaciones CRUD (Demo local o Google Sheets) ----
+  // ---- Operaciones CRUD ----
   async function saveProspecto(record, notaEtapa) {
     const u = state.currentUser;
     const prev = record.id ? state.data.prospectos.find((p) => p.id === record.id) : null;
+    const critical = getCatalogo('etapas_criticas');
 
-    if (isAsesor(u)) {
+    if (isCoord(u)) {
+      const misIds = getMyAsesores(u.id).map((a) => a.id);
+      if (record.asesor_id && !misIds.includes(record.asesor_id)) {
+        throw new Error('Solo puedes asignar prospectos a asesores de tu equipo.');
+      }
+      if (!prev) record.coordinador_id = u.id;
+    } else if (isAsesor(u)) {
       const targetStage = record.etapa || (prev ? prev.etapa : 'Nuevo');
       const prevStage = prev ? prev.etapa : 'Nuevo';
-      if (targetStage !== prevStage && ETAPAS_CRITICAS.includes(targetStage)) {
-        throw new Error(`Solo Coordinador o Dirección puede cambiar a "${targetStage}".`);
+      if (targetStage !== prevStage && critical.includes(targetStage)) {
+        throw new Error(`Solo tu Coordinador o Gerencia puede cambiar a "${targetStage}".`);
       }
       if (!prev) {
         record.asesor_id = u.id;
@@ -332,14 +333,14 @@ window.CRMStore = (function () {
         nombre: '',
         telefono: '',
         correo: '',
-        origen: 'Meta Ads WhatsApp',
+        origen: getCatalogo('origenes')[0] || 'Meta Ads WhatsApp',
         etapa: 'Nuevo',
         calificacion: 'Tibio',
-        coordinador_id: isCoord(u) ? u.id : '',
+        coordinador_id: isCoord(u) ? u.id : (isAsesor(u) ? (u.coordinador_id || '') : ''),
         asesor_id: isAsesor(u) ? u.id : '',
         prototipo_interes: '',
         unidad_interes: '',
-        tipo_credito: 'Infonavit',
+        tipo_credito: getCatalogo('tipos_credito')[0] || 'Infonavit',
         monto_credito: '',
         empresa_trabajo: '',
         nss_capturado: 'No',
@@ -350,7 +351,9 @@ window.CRMStore = (function () {
         ultimo_seguimiento: '',
         notas: '',
         creado_por: u.nombre,
-        actualizado_el: now
+        actualizado_el: now,
+        apoyo_solicitado: '',
+        apoyo_nota: ''
       }, record);
       state.data.prospectos.unshift(saved);
     }
@@ -363,10 +366,11 @@ window.CRMStore = (function () {
     const u = state.currentUser;
     const p = state.data.prospectos.find((x) => x.id === segData.prospecto_id);
     if (!p) throw new Error('Prospecto no encontrado.');
+    const critical = getCatalogo('etapas_criticas');
 
     const nextStage = segData.etapa_nueva || p.etapa;
-    if (nextStage !== p.etapa && isAsesor(u) && ETAPAS_CRITICAS.includes(nextStage)) {
-      throw new Error(`Solo Coordinador o Dirección puede cambiar a "${nextStage}".`);
+    if (nextStage !== p.etapa && isAsesor(u) && critical.includes(nextStage)) {
+      throw new Error(`Solo tu Coordinador o Gerencia puede cambiar a "${nextStage}".`);
     }
 
     if (state.mode === 'sheets') {
@@ -402,8 +406,93 @@ window.CRMStore = (function () {
     return item;
   }
 
+  async function solicitarApoyo(prospectoId, motivo, nota) {
+    if (state.mode === 'sheets') {
+      const res = await apiPost('solicitarApoyo', { prospecto_id: prospectoId, motivo, nota });
+      applySnapshot(res.snapshot);
+      return res.result;
+    }
+    const p = state.data.prospectos.find((x) => x.id === prospectoId);
+    if (!p) throw new Error('Prospecto no encontrado.');
+    const now = nowDateTime();
+    p.apoyo_solicitado = motivo;
+    p.apoyo_nota = nota || '';
+    p.actualizado_el = now;
+    state.data.seguimientos.unshift({
+      id: nextId(state.data.seguimientos, 'SEG', 4),
+      fecha_hora: now,
+      prospecto_id: p.id,
+      desarrollo_id: p.desarrollo_id,
+      usuario_id: state.currentUser.id,
+      usuario_nombre: state.currentUser.nombre,
+      tipo: 'Solicitud de apoyo',
+      etapa_anterior: p.etapa,
+      etapa_nueva: p.etapa,
+      resumen: `Apoyo solicitado a coordinación (${motivo})${nota ? ': ' + nota : ''}`,
+      proximo_contacto: p.proximo_contacto || ''
+    });
+    saveDemoData(state.data);
+    notify();
+    return p;
+  }
+
+  async function atenderApoyo(prospectoId, respuesta, etapaNueva) {
+    if (!canManageVentas()) throw new Error('Solo Coordinador o Gerencia puede atender solicitudes de trámite.');
+    if (state.mode === 'sheets') {
+      const res = await apiPost('atenderApoyo', { prospecto_id: prospectoId, respuesta, etapa_nueva: etapaNueva });
+      applySnapshot(res.snapshot);
+      return res.result;
+    }
+    const p = state.data.prospectos.find((x) => x.id === prospectoId);
+    if (!p) throw new Error('Prospecto no encontrado.');
+    const now = nowDateTime();
+    const prevStage = p.etapa;
+    p.etapa = etapaNueva || p.etapa;
+    p.apoyo_solicitado = '';
+    p.apoyo_nota = '';
+    p.ultimo_seguimiento = now;
+    p.actualizado_el = now;
+    state.data.seguimientos.unshift({
+      id: nextId(state.data.seguimientos, 'SEG', 4),
+      fecha_hora: now,
+      prospecto_id: p.id,
+      desarrollo_id: p.desarrollo_id,
+      usuario_id: state.currentUser.id,
+      usuario_nombre: state.currentUser.nombre,
+      tipo: 'Trámite coordinación',
+      etapa_anterior: prevStage,
+      etapa_nueva: p.etapa,
+      resumen: respuesta || 'Solicitud de trámite atendida.',
+      proximo_contacto: p.proximo_contacto || ''
+    });
+    saveDemoData(state.data);
+    notify();
+    return p;
+  }
+
+  async function saveCatalogo(clave, valoresArr, descripcion) {
+    if (!canManageSettings()) throw new Error('Solo Dirección / Gerencia puede personalizar catálogos.');
+    const clean = (valoresArr || []).map((s) => String(s).trim()).filter(Boolean);
+    if (!clean.length) throw new Error('El catálogo debe conservar al menos una opción.');
+    const joined = clean.join('|');
+
+    if (state.mode === 'sheets') {
+      const res = await apiPost('saveCatalogo', { clave, valores: joined, descripcion: descripcion || '' });
+      applySnapshot(res.snapshot);
+      return res.result;
+    }
+
+    if (!state.data.catalogos) state.data.catalogos = [];
+    const existing = state.data.catalogos.find((c) => c.clave === clave);
+    if (existing) existing.valores = joined;
+    else state.data.catalogos.push({ clave, valores: joined, descripcion: descripcion || '' });
+    saveDemoData(state.data);
+    notify();
+    return { clave, valores: joined };
+  }
+
   async function saveVenta(ventaData) {
-    if (!canManageVentas()) throw new Error('Solo Coordinador o Dirección puede registrar o editar ventas.');
+    if (!canManageVentas()) throw new Error('Solo Coordinador o Gerencia puede registrar o editar ventas.');
     if (state.mode === 'sheets') {
       const res = await apiPost('saveVenta', ventaData);
       applySnapshot(res.snapshot);
@@ -450,6 +539,8 @@ window.CRMStore = (function () {
         p.etapa = targetStage;
         p.unidad_interes = saved.unidad || p.unidad_interes;
         p.prototipo_interes = saved.prototipo || p.prototipo_interes;
+        p.apoyo_solicitado = '';
+        p.apoyo_nota = '';
         p.actualizado_el = now;
         if (prevStage !== targetStage) {
           state.data.seguimientos.unshift({
@@ -474,7 +565,7 @@ window.CRMStore = (function () {
   }
 
   async function saveDesarrollo(devData) {
-    if (!canManageSettings()) throw new Error('Solo Dirección / Admin puede gestionar desarrollos.');
+    if (!canManageSettings()) throw new Error('Solo Dirección / Gerencia puede gestionar desarrollos.');
     if (state.mode === 'sheets') {
       const res = await apiPost('saveDesarrollo', devData);
       applySnapshot(res.snapshot);
@@ -488,15 +579,9 @@ window.CRMStore = (function () {
     } else {
       saved = Object.assign({
         id: nextId(state.data.desarrollos, 'DES', 2),
-        nombre: '',
-        ubicacion: '',
-        tipo: 'Departamentos',
-        precio_desde: '730000',
-        prototipos: '',
-        color_acento: '#B68E50',
-        estatus: 'Activo',
-        notas: '',
-        creado_el: nowDate()
+        nombre: '', ubicacion: '', tipo: 'Departamentos',
+        precio_desde: '730000', prototipos: '', color_acento: '#B68E50',
+        estatus: 'Activo', notas: '', creado_el: nowDate()
       }, devData);
       state.data.desarrollos.push(saved);
     }
@@ -506,7 +591,7 @@ window.CRMStore = (function () {
   }
 
   async function saveUsuario(usrData) {
-    if (!canManageSettings()) throw new Error('Solo Dirección / Admin puede gestionar el equipo.');
+    if (!canManageSettings()) throw new Error('Solo Dirección / Gerencia puede gestionar el equipo.');
     if (state.mode === 'sheets') {
       const res = await apiPost('saveUsuario', usrData);
       applySnapshot(res.snapshot);
@@ -520,15 +605,9 @@ window.CRMStore = (function () {
     } else {
       saved = Object.assign({
         id: nextId(state.data.equipo, 'USR', 2),
-        nombre: '',
-        rol: 'Asesor',
-        coordinador_id: '',
-        telefono: '',
-        correo: '',
-        desarrollos: 'DES-01',
-        activo: 'Sí',
-        pin_acceso: String(Math.floor(3000 + Math.random() * 6000)),
-        notas: ''
+        nombre: '', rol: 'Asesor', coordinador_id: '', telefono: '', correo: '',
+        desarrollos: 'DES-01', activo: 'Sí',
+        pin_acceso: String(Math.floor(3000 + Math.random() * 6000)), notas: ''
       }, usrData);
       state.data.equipo.push(saved);
     }
@@ -538,7 +617,7 @@ window.CRMStore = (function () {
   }
 
   async function repartirPorTurno() {
-    if (!canManageVentas()) throw new Error('Solo Coordinador o Dirección puede repartir por turno.');
+    if (!canManageVentas()) throw new Error('Solo Coordinador o Gerencia puede repartir por turno.');
     if (state.mode === 'sheets') {
       const res = await apiPost('repartirTurno', { desarrollo_id: state.devFilter });
       applySnapshot(res.snapshot);
@@ -583,6 +662,7 @@ window.CRMStore = (function () {
       prospectos: snap.prospectos || [],
       seguimientos: snap.seguimientos || [],
       ventas: snap.ventas || [],
+      catalogos: snap.catalogos || [],
       turno_coordinador_idx: 0
     };
     state.lastSync = new Date();
@@ -590,12 +670,9 @@ window.CRMStore = (function () {
     notify();
   }
 
-  // ---- Borradores de formularios (no se pierde lo escrito) ----
+  // ---- Borradores ----
   function getDraft(key) {
-    try {
-      const all = JSON.parse(localStorage.getItem(KEYS.drafts) || '{}');
-      return all[key] || null;
-    } catch (_) { return null; }
+    try { return JSON.parse(localStorage.getItem(KEYS.drafts) || '{}')[key] || null; } catch (_) { return null; }
   }
   function setDraft(key, val) {
     try {
@@ -628,15 +705,16 @@ window.CRMStore = (function () {
   }
 
   return {
-    ETAPAS, ETAPAS_CRITICAS, CALIFICACIONES, ORIGENES, TIPOS_CREDITO,
-    ESTATUS_CITA, ESTATUS_VENTA, MOTIVOS_PERDIDA, TIPOS_SEGUIMIENTO,
+    TIPOS_SEGUIMIENTO, MOTIVOS_APOYO,
+    getCatalogo,
     getState: () => state,
     subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
     init, initTheme, toggleTheme,
     isAdmin, isCoord, isAsesor, canEditCriticalStage, canManageSettings, canManageVentas,
-    getVisibleDesarrollos, getVisibleProspectos, getVisibleVentas,
+    getMyAsesores, getVisibleDesarrollos, getVisibleProspectos, getVisibleVentas,
     syncFromSheets, connectSheets, switchToDemo, setDemoUser, setDevFilter,
-    saveProspecto, addSeguimiento, saveVenta, saveDesarrollo, saveUsuario, repartirPorTurno,
+    saveProspecto, addSeguimiento, solicitarApoyo, atenderApoyo, saveCatalogo,
+    saveVenta, saveDesarrollo, saveUsuario, repartirPorTurno,
     getDraft, setDraft, clearDraft,
     nowDate, nowDateTime
   };

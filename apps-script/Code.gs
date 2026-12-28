@@ -1,14 +1,14 @@
 /**
- * CRM Esphabit — Puente Google Apps Script para CRM_Esphabit_BD
+ * CRM Esphabit — Puente Google Apps Script para CRM_Esphabit_BD (v2)
  *
- * Cómo instalarlo (una sola vez):
+ * Cómo instalarlo o actualizarlo:
  * 1. Abre tu hoja de Google "CRM_Esphabit_BD".
  * 2. Menú Extensiones → Apps Script.
- * 3. Borra el código de ejemplo, pega todo este archivo y guarda.
- * 4. Clic en "Implementar" → "Nueva implementación" → Tipo: "Aplicación web".
- *    - Ejecutar como: "Yo"
- *    - Quién tiene acceso: "Cualquier persona" (la seguridad la controla el PIN de cada usuario en la pestaña Equipo)
- * 5. Copia la URL de la aplicación web y pégala en CRM Esphabit → Ajustes → Conexión Google Sheets.
+ * 3. Borra el código anterior, pega todo este archivo y guarda.
+ * 4. Si es primera vez: Implementar → Nueva implementación → Tipo: Aplicación web
+ *    (Ejecutar como: "Yo" · Quién tiene acceso: "Cualquier persona").
+ *    Si ya lo habías implementado: Implementar → Gestionar implementaciones → ✏️ → Nueva versión → Implementar.
+ * 5. Copia la URL de la aplicación web y pégala en CRM Esphabit → Ajustes → Google Sheets y respaldos.
  */
 
 const SHEETS = {
@@ -20,7 +20,7 @@ const SHEETS = {
   catalogos: 'Catalogos'
 };
 
-const CRITICAL_STAGES = [
+const DEFAULT_CRITICAL_STAGES = [
   'Precalificado',
   'En expediente',
   'Apartado',
@@ -33,7 +33,7 @@ function doGet(e) {
     const params = (e && e.parameter) || {};
     const action = params.action || 'ping';
     if (action === 'ping') {
-      return jsonOut({ ok: true, service: 'CRM Esphabit', time: new Date().toISOString() });
+      return jsonOut({ ok: true, service: 'CRM Esphabit v2', time: new Date().toISOString() });
     }
     const user = authenticateByPin_(params.pin);
     if (!user) {
@@ -67,6 +67,10 @@ function doPost(e) {
       result = saveProspecto_(user, body.data || {});
     } else if (action === 'addSeguimiento') {
       result = addSeguimiento_(user, body.data || {});
+    } else if (action === 'solicitarApoyo') {
+      result = solicitarApoyo_(user, body.data || {});
+    } else if (action === 'atenderApoyo') {
+      result = atenderApoyo_(user, body.data || {});
     } else if (action === 'saveVenta') {
       result = saveVenta_(user, body.data || {});
     } else if (action === 'saveDesarrollo') {
@@ -75,6 +79,9 @@ function doPost(e) {
     } else if (action === 'saveUsuario') {
       assertAdmin_(user);
       result = upsertRow_(SHEETS.equipo, body.data || {}, 'USR');
+    } else if (action === 'saveCatalogo') {
+      assertAdmin_(user);
+      result = saveCatalogo_(body.data || {});
     } else if (action === 'repartirTurno') {
       assertCoordOrAdmin_(user);
       result = repartirTurno_(user, body.data || {});
@@ -169,6 +176,15 @@ function nextId_(sh, prefix) {
   return prefix + '-' + String(n).padStart(prefix === 'DES' || prefix === 'USR' ? 2 : 4, '0');
 }
 
+function getCriticalStages_() {
+  const cat = readTable_(SHEETS.catalogos);
+  const row = cat.find((c) => c.clave === 'etapas_criticas');
+  if (row && row.valores) {
+    return String(row.valores).split('|').map((s) => s.trim()).filter(Boolean);
+  }
+  return DEFAULT_CRITICAL_STAGES;
+}
+
 function authenticateByPin_(pin) {
   const cleanPin = String(pin || '').trim();
   if (!cleanPin) return null;
@@ -181,7 +197,7 @@ function authenticateByPin_(pin) {
 }
 
 function isAdmin_(user) {
-  return String(user.rol || '').indexOf('Admin') >= 0 || String(user.rol || '').indexOf('Dirección') >= 0;
+  return String(user.rol || '').indexOf('Admin') >= 0 || String(user.rol || '').indexOf('Dirección') >= 0 || String(user.rol || '').indexOf('Gerente') >= 0;
 }
 
 function isCoord_(user) {
@@ -189,7 +205,7 @@ function isCoord_(user) {
 }
 
 function assertAdmin_(user) {
-  if (!isAdmin_(user)) throw new Error('Solo Dirección / Admin puede realizar esta acción.');
+  if (!isAdmin_(user)) throw new Error('Solo Dirección / Gerencia puede realizar esta acción.');
 }
 
 function assertCoordOrAdmin_(user) {
@@ -200,18 +216,29 @@ function assertCoordOrAdmin_(user) {
 
 function saveProspecto_(user, data) {
   const all = readTable_(SHEETS.prospectos);
+  const equipo = readTable_(SHEETS.equipo);
   const existing = data.id ? all.find((p) => p.id === data.id) : null;
   const now = Utilities.formatDate(new Date(), 'America/Mexico_City', 'yyyy-MM-dd HH:mm');
+  const criticalStages = getCriticalStages_();
 
-  // Reglas de rol para Asesor
-  if (!isAdmin_(user) && !isCoord_(user)) {
+  if (isCoord_(user)) {
+    const misAsesores = equipo.filter((u) => u.coordinador_id === user.id).map((u) => u.id);
+    if (existing && existing.coordinador_id && existing.coordinador_id !== user.id && misAsesores.indexOf(existing.asesor_id) < 0) {
+      throw new Error('Solo puedes editar prospectos de tu equipo.');
+    }
+    if (data.asesor_id && misAsesores.indexOf(data.asesor_id) < 0) {
+      throw new Error('Solo puedes asignar prospectos a asesores de tu propio equipo.');
+    }
+    if (!existing) data.coordinador_id = user.id;
+  } else if (!isAdmin_(user)) {
+    // Asesor
     if (existing && existing.asesor_id && existing.asesor_id !== user.id) {
       throw new Error('Solo puedes editar prospectos asignados a ti.');
     }
     const newStage = data.etapa || (existing ? existing.etapa : 'Nuevo');
     const prevStage = existing ? existing.etapa : 'Nuevo';
-    if (newStage !== prevStage && CRITICAL_STAGES.indexOf(newStage) >= 0) {
-      throw new Error('Solo un Coordinador o Dirección puede mover a la etapa ' + newStage + '.');
+    if (newStage !== prevStage && criticalStages.indexOf(newStage) >= 0) {
+      throw new Error('Solo tu Coordinador o Gerencia puede mover a la etapa ' + newStage + '.');
     }
     if (!existing) {
       data.asesor_id = user.id;
@@ -227,7 +254,6 @@ function saveProspecto_(user, data) {
 
   const saved = upsertRow_(SHEETS.prospectos, data, 'PRO');
 
-  // Si cambió de etapa, registrar en Seguimientos
   if (existing && data.etapa && existing.etapa !== data.etapa) {
     upsertRow_(SHEETS.seguimientos, {
       fecha_hora: now,
@@ -250,14 +276,15 @@ function addSeguimiento_(user, data) {
   const all = readTable_(SHEETS.prospectos);
   const p = all.find((x) => x.id === data.prospecto_id);
   if (!p) throw new Error('Prospecto no encontrado.');
+  const criticalStages = getCriticalStages_();
 
   if (!isAdmin_(user) && !isCoord_(user) && p.asesor_id !== user.id) {
     throw new Error('Solo puedes registrar seguimiento en tus prospectos asignados.');
   }
 
   const nextStage = data.etapa_nueva || p.etapa;
-  if (nextStage !== p.etapa && !isAdmin_(user) && !isCoord_(user) && CRITICAL_STAGES.indexOf(nextStage) >= 0) {
-    throw new Error('Solo un Coordinador o Dirección puede cambiar a ' + nextStage + '.');
+  if (nextStage !== p.etapa && !isAdmin_(user) && !isCoord_(user) && criticalStages.indexOf(nextStage) >= 0) {
+    throw new Error('Solo tu Coordinador o Gerencia puede cambiar a ' + nextStage + '.');
   }
 
   const seg = upsertRow_(SHEETS.seguimientos, {
@@ -287,6 +314,91 @@ function addSeguimiento_(user, data) {
   return seg;
 }
 
+function solicitarApoyo_(user, data) {
+  const now = Utilities.formatDate(new Date(), 'America/Mexico_City', 'yyyy-MM-dd HH:mm');
+  const all = readTable_(SHEETS.prospectos);
+  const p = all.find((x) => x.id === data.prospecto_id);
+  if (!p) throw new Error('Prospecto no encontrado.');
+
+  const motivo = String(data.motivo || 'Revisión de trámite').trim();
+  const nota = String(data.nota || '').trim();
+
+  const saved = upsertRow_(SHEETS.prospectos, {
+    id: p.id,
+    apoyo_solicitado: motivo,
+    apoyo_nota: nota,
+    actualizado_el: now
+  }, 'PRO');
+
+  upsertRow_(SHEETS.seguimientos, {
+    fecha_hora: now,
+    prospecto_id: p.id,
+    desarrollo_id: p.desarrollo_id,
+    usuario_id: user.id,
+    usuario_nombre: user.nombre,
+    tipo: 'Solicitud de apoyo',
+    etapa_anterior: p.etapa,
+    etapa_nueva: p.etapa,
+    resumen: 'Apoyo solicitado a coordinación (' + motivo + ')' + (nota ? ': ' + nota : ''),
+    proximo_contacto: p.proximo_contacto || ''
+  }, 'SEG');
+
+  return saved;
+}
+
+function atenderApoyo_(user, data) {
+  assertCoordOrAdmin_(user);
+  const now = Utilities.formatDate(new Date(), 'America/Mexico_City', 'yyyy-MM-dd HH:mm');
+  const all = readTable_(SHEETS.prospectos);
+  const p = all.find((x) => x.id === data.prospecto_id);
+  if (!p) throw new Error('Prospecto no encontrado.');
+
+  const respuesta = String(data.respuesta || 'Solicitud atendida por coordinación').trim();
+  const nextStage = data.etapa_nueva || p.etapa;
+
+  const saved = upsertRow_(SHEETS.prospectos, {
+    id: p.id,
+    etapa: nextStage,
+    apoyo_solicitado: '',
+    apoyo_nota: '',
+    ultimo_seguimiento: now,
+    actualizado_el: now
+  }, 'PRO');
+
+  upsertRow_(SHEETS.seguimientos, {
+    fecha_hora: now,
+    prospecto_id: p.id,
+    desarrollo_id: p.desarrollo_id,
+    usuario_id: user.id,
+    usuario_nombre: user.nombre,
+    tipo: 'Trámite coordinación',
+    etapa_anterior: p.etapa,
+    etapa_nueva: nextStage,
+    resumen: respuesta,
+    proximo_contacto: p.proximo_contacto || ''
+  }, 'SEG');
+
+  return saved;
+}
+
+function saveCatalogo_(data) {
+  const clave = String(data.clave || '').trim();
+  const valores = String(data.valores || '').trim();
+  if (!clave) throw new Error('Falta clave del catálogo.');
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName(SHEETS.catalogos);
+  if (!sh) throw new Error('No se encontró la pestaña Catalogos.');
+  const vals = sh.getDataRange().getDisplayValues();
+  for (let i = 1; i < vals.length; i++) {
+    if (String(vals[i][0]).trim() === clave) {
+      sh.getRange(i + 1, 2).setValue(valores);
+      return { clave: clave, valores: valores };
+    }
+  }
+  sh.appendRow([clave, valores, data.descripcion || '']);
+  return { clave: clave, valores: valores };
+}
+
 function saveVenta_(user, data) {
   assertCoordOrAdmin_(user);
   const now = Utilities.formatDate(new Date(), 'America/Mexico_City', 'yyyy-MM-dd HH:mm');
@@ -302,6 +414,8 @@ function saveVenta_(user, data) {
       etapa: newStage,
       unidad_interes: saved.unidad || '',
       prototipo_interes: saved.prototipo || '',
+      apoyo_solicitado: '',
+      apoyo_nota: '',
       actualizado_el: now
     }, 'PRO');
   }
@@ -340,18 +454,7 @@ function repartirTurno_(user, data) {
     assignedCount++;
   });
 
-  // Guardar nuevo índice
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const shCat = ss.getSheetByName(SHEETS.catalogos);
-  if (shCat) {
-    const vals = shCat.getDataRange().getDisplayValues();
-    for (let i = 1; i < vals.length; i++) {
-      if (vals[i][0] === 'turno_coordinador_idx') {
-        shCat.getRange(i + 1, 2).setValue(String(idx % equipo.length));
-        break;
-      }
-    }
-  }
+  saveCatalogo_({ clave: 'turno_coordinador_idx', valores: String(idx % equipo.length) });
   return { asignados: assignedCount };
 }
 
@@ -376,7 +479,6 @@ function buildBootstrapPayload_(user) {
     seguimientos = seguimientos.filter((s) => pIds[s.prospecto_id]);
     ventas = ventas.filter((v) => v.coordinador_id === user.id || misAsesores.indexOf(v.asesor_id) >= 0);
   } else if (!isAdmin_(user)) {
-    // Asesor
     prospectos = prospectos.filter((p) => p.asesor_id === user.id);
     const pIds = {};
     prospectos.forEach((p) => { pIds[p.id] = true; });

@@ -1,7 +1,6 @@
 /**
- * Datos ficticios para Modo Demostración (repositorio público sin datos reales).
- * Cuando el usuario conecta su Google Sheets en Ajustes, estos datos se reemplazan
- * por los registros reales de CRM_Esphabit_BD.
+ * Datos ficticios para Modo Demostración (v2 — repositorio público sin datos reales).
+ * Muestra la estructura real: Dirección/Gerencia -> Coordinadores -> varios Asesores por coordinador.
  */
 window.CRM_DEMO_DATA = (function () {
   const hoy = new Date();
@@ -31,14 +30,14 @@ window.CRM_DEMO_DATA = (function () {
     equipo: [
       {
         id: 'USR-01',
-        nombre: 'Dirección General',
+        nombre: 'Gerencia Comercial',
         rol: 'Dirección / Admin',
         coordinador_id: '',
         telefono: '',
         correo: 'direccion@ejemplo.mx',
         desarrollos: 'Todos',
         activo: 'Sí',
-        notas: 'Acceso completo a desarrollos, equipo y reportes.'
+        notas: 'Supervisión global de coordinadores, clientes en cierre, ventas y catálogos.'
       },
       {
         id: 'USR-02',
@@ -49,7 +48,7 @@ window.CRM_DEMO_DATA = (function () {
         correo: 'coord1@ejemplo.mx',
         desarrollos: 'DES-01',
         activo: 'Sí',
-        notas: 'Coordinador comercial célula A.'
+        notas: 'Coordinador comercial · Célula A (2 asesores).'
       },
       {
         id: 'USR-03',
@@ -60,7 +59,7 @@ window.CRM_DEMO_DATA = (function () {
         correo: 'coord2@ejemplo.mx',
         desarrollos: 'DES-01',
         activo: 'Sí',
-        notas: 'Coordinador comercial célula B.'
+        notas: 'Coordinador comercial · Célula B (2 asesores).'
       },
       {
         id: 'USR-04',
@@ -71,7 +70,7 @@ window.CRM_DEMO_DATA = (function () {
         correo: 'coord3@ejemplo.mx',
         desarrollos: 'DES-01',
         activo: 'Sí',
-        notas: 'Coordinador comercial célula C.'
+        notas: 'Coordinador comercial · Célula C.'
       },
       {
         id: 'USR-05',
@@ -82,7 +81,18 @@ window.CRM_DEMO_DATA = (function () {
         correo: 'asesor1@ejemplo.mx',
         desarrollos: 'DES-01',
         activo: 'Sí',
-        notas: 'Asesora asignada a célula A.'
+        notas: 'Asesora en equipo de Moisés R.'
+      },
+      {
+        id: 'USR-07',
+        nombre: 'Valeria Mendoza (Demo)',
+        rol: 'Asesor',
+        coordinador_id: 'USR-02',
+        telefono: '461 000 0203',
+        correo: 'asesor3@ejemplo.mx',
+        desarrollos: 'DES-01',
+        activo: 'Sí',
+        notas: 'Asesora en equipo de Moisés R.'
       },
       {
         id: 'USR-06',
@@ -93,7 +103,18 @@ window.CRM_DEMO_DATA = (function () {
         correo: 'asesor2@ejemplo.mx',
         desarrollos: 'DES-01',
         activo: 'Sí',
-        notas: 'Asesor asignado a célula B.'
+        notas: 'Asesor en equipo de Juan José M.'
+      },
+      {
+        id: 'USR-08',
+        nombre: 'Andrés Castro (Demo)',
+        rol: 'Asesor',
+        coordinador_id: 'USR-03',
+        telefono: '461 000 0204',
+        correo: 'asesor4@ejemplo.mx',
+        desarrollos: 'DES-01',
+        activo: 'Sí',
+        notas: 'Asesor en equipo de Juan José M.'
       }
     ],
     prospectos: [
@@ -121,8 +142,10 @@ window.CRM_DEMO_DATA = (function () {
         motivo_perdida: '',
         ultimo_seguimiento: '',
         notas: 'Pregunta por disponibilidad en planta baja con patio y cuánto le descuentan a la semana.',
-        creado_por: 'Dirección General',
-        actualizado_el: fmt(-1) + ' 11:20'
+        creado_por: 'Gerencia Comercial',
+        actualizado_el: fmt(-1) + ' 11:20',
+        apoyo_solicitado: '',
+        apoyo_nota: ''
       },
       {
         id: 'PRO-0002',
@@ -133,7 +156,7 @@ window.CRM_DEMO_DATA = (function () {
         correo: '',
         origen: 'Meta Ads WhatsApp',
         etapa: 'Contactado',
-        calificacion: 'Tibio',
+        calificacion: 'Caliente',
         coordinador_id: 'USR-02',
         asesor_id: 'USR-05',
         prototipo_interes: '54 m² (2 Recámaras)',
@@ -147,9 +170,11 @@ window.CRM_DEMO_DATA = (function () {
         cita_estatus: 'Sin cita',
         motivo_perdida: '',
         ultimo_seguimiento: fmt(-1) + ' 16:40',
-        notas: 'Trabaja turno nocturno; prefiere mensajes después de las 4 pm. Pendiente validar monto en portal.',
+        notas: 'Trabaja turno nocturno; ya envió NSS y fecha de nacimiento.',
         creado_por: 'Sofía Hernández (Demo)',
-        actualizado_el: fmt(-1) + ' 16:40'
+        actualizado_el: fmt(-1) + ' 16:40',
+        apoyo_solicitado: 'Precalificación Infonavit',
+        apoyo_nota: 'Ya compartió su NSS y CURP; confirmar monto real para cotizarle 54 m².'
       },
       {
         id: 'PRO-0003',
@@ -175,8 +200,10 @@ window.CRM_DEMO_DATA = (function () {
         motivo_perdida: '',
         ultimo_seguimiento: fmt(-1) + ' 10:15',
         notas: 'Precalificación aprobada por $785,000. Irá con su esposo a ver el departamento muestra.',
-        creado_por: 'Dirección General',
-        actualizado_el: fmt(-1) + ' 10:15'
+        creado_por: 'Gerencia Comercial',
+        actualizado_el: fmt(-1) + ' 10:15',
+        apoyo_solicitado: '',
+        apoyo_nota: ''
       },
       {
         id: 'PRO-0004',
@@ -203,7 +230,9 @@ window.CRM_DEMO_DATA = (function () {
         ultimo_seguimiento: fmt(-2) + ' 13:10',
         notas: 'Confirmar asistencia 2 horas antes de la cita.',
         creado_por: 'Diego Ramírez (Demo)',
-        actualizado_el: fmt(-2) + ' 13:10'
+        actualizado_el: fmt(-2) + ' 13:10',
+        apoyo_solicitado: '',
+        apoyo_nota: ''
       },
       {
         id: 'PRO-0005',
@@ -228,9 +257,11 @@ window.CRM_DEMO_DATA = (function () {
         cita_estatus: 'Realizada',
         motivo_perdida: '',
         ultimo_seguimiento: fmt(-3) + ' 14:00',
-        notas: 'Entregó INE y acta de nacimiento. Falta constancia de situación fiscal.',
+        notas: 'Entregó INE y acta de nacimiento. Falta validar constancia fiscal.',
         creado_por: 'Juan José M. (Demo)',
-        actualizado_el: fmt(-3) + ' 14:00'
+        actualizado_el: fmt(-3) + ' 14:00',
+        apoyo_solicitado: 'Integración de expediente',
+        apoyo_nota: 'Ya mandó fotos de documentos; revisar si está listo para apartado esta semana.'
       },
       {
         id: 'PRO-0006',
@@ -257,7 +288,9 @@ window.CRM_DEMO_DATA = (function () {
         ultimo_seguimiento: fmt(-4) + ' 18:05',
         notas: 'Apartado confirmado. En integración de avalúo y aviso de retención.',
         creado_por: 'Moisés R. (Demo)',
-        actualizado_el: fmt(-4) + ' 18:05'
+        actualizado_el: fmt(-4) + ' 18:05',
+        apoyo_solicitado: '',
+        apoyo_nota: ''
       },
       {
         id: 'PRO-0007',
@@ -284,7 +317,9 @@ window.CRM_DEMO_DATA = (function () {
         ultimo_seguimiento: fmt(-5) + ' 12:30',
         notas: 'Firma ante notaría completada.',
         creado_por: 'Francisco L. (Demo)',
-        actualizado_el: fmt(-5) + ' 12:30'
+        actualizado_el: fmt(-5) + ' 12:30',
+        apoyo_solicitado: '',
+        apoyo_nota: ''
       },
       {
         id: 'PRO-0008',
@@ -311,7 +346,9 @@ window.CRM_DEMO_DATA = (function () {
         ultimo_seguimiento: fmt(-9) + ' 15:20',
         notas: 'Su crédito actual es de $520,000. Reevaluar en 6 meses si suma crédito conyugal.',
         creado_por: 'Francisco L. (Demo)',
-        actualizado_el: fmt(-9) + ' 15:20'
+        actualizado_el: fmt(-9) + ' 15:20',
+        apoyo_solicitado: '',
+        apoyo_nota: ''
       },
       {
         id: 'PRO-0009',
@@ -320,25 +357,56 @@ window.CRM_DEMO_DATA = (function () {
         nombre: 'Patricia Navarro Gómez',
         telefono: '461 555 0109',
         correo: '',
-        origen: 'Meta Ads WhatsApp',
-        etapa: 'Nuevo',
-        calificacion: 'Tibio',
-        coordinador_id: '',
-        asesor_id: '',
-        prototipo_interes: '54 m² (2 Recámaras)',
-        unidad_interes: '',
-        tipo_credito: 'Por definir',
-        monto_credito: '',
-        empresa_trabajo: '',
-        nss_capturado: 'No',
+        origen: 'Cambaceo',
+        etapa: 'Cita agendada',
+        calificacion: 'Caliente',
+        coordinador_id: 'USR-02',
+        asesor_id: 'USR-07',
+        prototipo_interes: '47 m² (Planta Baja / Nivel)',
+        unidad_interes: 'Planta baja',
+        tipo_credito: 'Infonavit',
+        monto_credito: '745000',
+        empresa_trabajo: 'Parque Industrial Villagrán',
+        nss_capturado: 'Sí',
         proximo_contacto: fmt(-1),
+        cita_fecha: fmt(0) + ' 16:00',
+        cita_estatus: 'Confirmada',
+        motivo_perdida: '',
+        ultimo_seguimiento: fmt(-2) + ' 11:30',
+        notas: 'Interesada en apartar en su visita de hoy por la tarde.',
+        creado_por: 'Valeria Mendoza (Demo)',
+        actualizado_el: fmt(-2) + ' 11:30',
+        apoyo_solicitado: 'Apoyo en cierre / apartado',
+        apoyo_nota: 'Viene hoy a las 4 pm con su esposo; apoyo para explicar diferencia y apartado.'
+      },
+      {
+        id: 'PRO-0010',
+        fecha_alta: fmt(-4),
+        desarrollo_id: 'DES-01',
+        nombre: 'Héctor Jiménez Pérez',
+        telefono: '461 555 0110',
+        correo: '',
+        origen: 'Meta Ads WhatsApp',
+        etapa: 'Contactado',
+        calificacion: 'Tibio',
+        coordinador_id: 'USR-03',
+        asesor_id: 'USR-08',
+        prototipo_interes: '47 m² (Planta Baja / Nivel)',
+        unidad_interes: '',
+        tipo_credito: 'Infonavit',
+        monto_credito: '',
+        empresa_trabajo: 'Empacadora Regional',
+        nss_capturado: 'No',
+        proximo_contacto: fmt(1),
         cita_fecha: '',
         cita_estatus: 'Sin cita',
         motivo_perdida: '',
-        ultimo_seguimiento: '',
-        notas: 'Dejó mensaje solicitando ubicación y requisitos para crédito.',
-        creado_por: 'Dirección General',
-        actualizado_el: fmt(-3) + ' 09:45'
+        ultimo_seguimiento: fmt(-2) + ' 17:10',
+        notas: 'Se le enviaron precios y ubicación; contestó que el domingo puede revisar su NSS.',
+        creado_por: 'Andrés Castro (Demo)',
+        actualizado_el: fmt(-2) + ' 17:10',
+        apoyo_solicitado: '',
+        apoyo_nota: ''
       }
     ],
     seguimientos: [
@@ -349,10 +417,10 @@ window.CRM_DEMO_DATA = (function () {
         desarrollo_id: 'DES-01',
         usuario_id: 'USR-05',
         usuario_nombre: 'Sofía Hernández (Demo)',
-        tipo: 'WhatsApp',
-        etapa_anterior: 'Nuevo',
+        tipo: 'Solicitud de apoyo',
+        etapa_anterior: 'Contactado',
         etapa_nueva: 'Contactado',
-        resumen: 'Se enviaron fotos del prototipo de 54 m² y se solicitó su NSS para precalificación.',
+        resumen: 'Apoyo solicitado a coordinación (Precalificación Infonavit): Ya compartió su NSS y CURP.',
         proximo_contacto: fmt(0)
       },
       {
@@ -451,6 +519,16 @@ window.CRM_DEMO_DATA = (function () {
         notas: 'Escritura firmada. Entrega programada.',
         actualizado_el: fmt(-5) + ' 12:30'
       }
+    ],
+    catalogos: [
+      { clave: 'etapas', valores: 'Nuevo|Contactado|Precalificado|Cita agendada|En expediente|Apartado|Escriturado|Perdido / Descartado', descripcion: 'Etapas del embudo comercial' },
+      { clave: 'etapas_criticas', valores: 'Precalificado|En expediente|Apartado|Escriturado|Perdido / Descartado', descripcion: 'Etapas de trámite gestionadas por Coordinador o Gerencia' },
+      { clave: 'calificaciones', valores: 'Caliente|Tibio|Frío|Sin definir', descripcion: 'Nivel de interés del prospecto' },
+      { clave: 'origenes', valores: 'Meta Ads WhatsApp|Messenger|Facebook|Instagram|Referido|Físico / Guardia|Cambaceo|Recontacto|Otro', descripcion: 'Canales de captación' },
+      { clave: 'tipos_credito', valores: 'Infonavit|Fovissste|Cofinavit|Bancario|Contado|Por definir', descripcion: 'Esquemas de pago' },
+      { clave: 'estatus_cita', valores: 'Sin cita|Agendada|Confirmada|Realizada|Reagendada|No asistió', descripcion: 'Control de citas' },
+      { clave: 'estatus_venta', valores: 'Apartado|En trámite de crédito|Listo para firma|Escriturado|Cancelado', descripcion: 'Avance de cierre de venta' },
+      { clave: 'motivos_perdida', valores: 'No alcanza monto|Sin puntos Infonavit|Ya compró en otro lado|Sin respuesta|Desinterés|Busca otra zona|Buró / MOP|Número equivocado|Otro', descripcion: 'Razones de descarte o cierre perdido' }
     ],
     turno_coordinador_idx: 0
   };

@@ -1,0 +1,2036 @@
+/**
+ * CRM Esphabit — Interfaz principal (Escritorio primero + Móvil adaptable)
+ */
+(function () {
+  const S = window.CRMStore;
+
+  const ui = {
+    view: 'resumen',
+    prospectsMode: 'tabla', // 'tabla' | 'tablero'
+    ajustesTab: 'desarrollos', // 'desarrollos' | 'equipo' | 'conexion'
+    filters: {
+      q: '',
+      etapa: 'ALL',
+      resp: 'ALL',
+      origen: 'ALL',
+      calif: 'ALL',
+      soloSinAsignar: false
+    },
+    drawerProspectId: null,
+    searchTimer: null,
+    toastTimer: null
+  };
+
+  // ---- Utilidades ----
+  function esc(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function norm(str) {
+    return String(str || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+  }
+
+  function fmtMoney(val) {
+    const n = Number(String(val || '').replace(/[^0-9.-]/g, ''));
+    if (!n || isNaN(n)) return '—';
+    return new Intl.NumberFormat('es-MX', {
+      style: 'currency',
+      currency: 'MXN',
+      maximumFractionDigits: 0
+    }).format(n);
+  }
+
+  function fmtPct(part, total) {
+    if (!total) return '0%';
+    return `${Math.round((part / total) * 100)}%`;
+  }
+
+  function fmtDateShort(iso) {
+    if (!iso) return '—';
+    const parts = String(iso).slice(0, 10).split('-');
+    if (parts.length !== 3) return iso;
+    const meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+    const m = parseInt(parts[1], 10) - 1;
+    const extra = String(iso).length > 10 ? ' · ' + String(iso).slice(11, 16) : '';
+    return `${parseInt(parts[2], 10)} ${meses[m] || parts[1]}${extra}`;
+  }
+
+  function cleanPhone(tel) {
+    const digits = String(tel || '').replace(/\D/g, '');
+    if (digits.length === 10) return '52' + digits;
+    return digits;
+  }
+
+  function waUrl(tel, msg) {
+    const num = cleanPhone(tel);
+    if (!num) return '#';
+    const text = msg ? `?text=${encodeURIComponent(msg)}` : '';
+    return `https://wa.me/${num}${text}`;
+  }
+
+  function initials(name) {
+    const words = String(name || 'US').trim().split(/\s+/);
+    return ((words[0]?.[0] || '') + (words[1]?.[0] || words[0]?.[1] || '')).toUpperCase();
+  }
+
+  function stageBadgeClass(etapa) {
+    switch (etapa) {
+      case 'Nuevo': return 'badge-info';
+      case 'Contactado': return 'badge-neutral';
+      case 'Precalificado':
+      case 'Cita agendada':
+      case 'En expediente': return 'badge-accent';
+      case 'Apartado':
+      case 'Escriturado': return 'badge-success';
+      case 'Perdido / Descartado': return 'badge-danger';
+      default: return 'badge-neutral';
+    }
+  }
+
+  function ventaBadgeClass(estatus) {
+    if (estatus === 'Escriturado') return 'badge-success';
+    if (estatus === 'Cancelado') return 'badge-danger';
+    if (estatus === 'Listo para firma') return 'badge-accent';
+    return 'badge-info';
+  }
+
+  function califBadgeClass(calif) {
+    if (calif === 'Caliente') return 'badge-danger';
+    if (calif === 'Tibio') return 'badge-accent';
+    return 'badge-neutral';
+  }
+
+  function getDev(id) {
+    return S.getState().data.desarrollos.find((d) => d.id === id) || null;
+  }
+
+  function getUser(id) {
+    return S.getState().data.equipo.find((u) => u.id === id) || null;
+  }
+
+  function isOverdue(dateStr) {
+    if (!dateStr) return false;
+    return String(dateStr).slice(0, 10) < S.nowDate();
+  }
+
+  function isToday(dateStr) {
+    if (!dateStr) return false;
+    return String(dateStr).slice(0, 10) === S.nowDate();
+  }
+
+  // ---- Toast con Deshacer (6 s) ----
+  function showToast(message, opts) {
+    const options = opts || {};
+    const region = document.getElementById('toast-region');
+    if (!region) return;
+    region.innerHTML = '';
+    const el = document.createElement('div');
+    el.className = 'toast' + (options.isError ? ' is-error' : '');
+    el.innerHTML = `<span>${esc(message)}</span>`;
+    if (options.undoFn) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast-undo';
+      btn.textContent = 'Deshacer';
+      let clicked = false;
+      btn.addEventListener('click', async () => {
+        if (clicked) return;
+        clicked = true;
+        btn.disabled = true;
+        clearTimeout(ui.toastTimer);
+        el.remove();
+        try {
+          await options.undoFn();
+          showToast('Cambio deshecho.');
+        } catch (err) {
+          showToast(err.message || 'No se pudo deshacer.', { isError: true });
+        }
+      });
+      el.appendChild(btn);
+    }
+    region.appendChild(el);
+    clearTimeout(ui.toastTimer);
+    ui.toastTimer = setTimeout(() => { el.remove(); }, options.duration || 6000);
+  }
+
+  // ---- Banner de error global ----
+  function renderGlobalAlert() {
+    const st = S.getState();
+    const el = document.getElementById('global-alert');
+    const title = document.getElementById('global-alert-title');
+    const msg = document.getElementById('global-alert-msg');
+    const act = document.getElementById('global-alert-action');
+    if (st.syncError) {
+      title.textContent = 'Sin sincronizar con Google Sheets:';
+      msg.textContent = st.syncError;
+      act.hidden = false;
+      act.onclick = () => S.syncFromSheets();
+      el.hidden = false;
+    } else {
+      el.hidden = true;
+    }
+  }
+
+  // ---- Chrome (sidebar, topbar, badges) ----
+  function renderChrome() {
+    const st = S.getState();
+    const u = st.currentUser;
+    const devs = S.getVisibleDesarrollos();
+
+    // Selector global de desarrollo
+    const devSel = document.getElementById('select-desarrollo-global');
+    const opts = [];
+    if (devs.length > 1 || S.isAdmin(u)) {
+      opts.push(`<option value="ALL"${st.devFilter === 'ALL' ? ' selected' : ''}>Todos los desarrollos (${devs.length})</option>`);
+    }
+    devs.forEach((d) => {
+      opts.push(`<option value="${esc(d.id)}"${st.devFilter === d.id ? ' selected' : ''}>${esc(d.nombre)}</option>`);
+    });
+    devSel.innerHTML = opts.join('');
+    if (devs.length === 1 && !S.isAdmin(u) && st.devFilter !== devs[0].id) {
+      S.setDevFilter(devs[0].id);
+    }
+
+    // Estado de sincronización
+    const pill = document.getElementById('sync-status-pill');
+    const syncText = document.getElementById('sync-status-text');
+    const demoTag = document.getElementById('demo-banner-tag');
+    const btnSync = document.getElementById('btn-sync-now');
+
+    pill.classList.remove('is-online', 'is-error');
+    if (st.mode === 'sheets') {
+      demoTag.hidden = true;
+      btnSync.hidden = false;
+      if (st.syncError) {
+        pill.classList.add('is-error');
+        syncText.textContent = 'Error al sincronizar';
+      } else if (st.syncing) {
+        syncText.textContent = 'Sincronizando…';
+      } else {
+        pill.classList.add('is-online');
+        syncText.textContent = 'Conectado a Sheets';
+      }
+    } else {
+      demoTag.hidden = false;
+      btnSync.hidden = true;
+      syncText.textContent = 'Modo demostración';
+    }
+
+    // Usuario actual
+    if (u) {
+      document.getElementById('user-avatar').textContent = initials(u.nombre);
+      document.getElementById('mobile-profile-initials').textContent = initials(u.nombre);
+      document.getElementById('user-name-label').textContent = u.nombre;
+      document.getElementById('user-role-label').textContent = u.rol;
+    }
+
+    // Contadores laterales
+    const pros = S.getVisibleProspectos();
+    const activos = pros.filter((p) => !['Escriturado', 'Perdido / Descartado'].includes(p.etapa));
+    const ventas = S.getVisibleVentas();
+    const agendaUrgente = pros.filter((p) => {
+      if (['Escriturado', 'Perdido / Descartado'].includes(p.etapa)) return false;
+      return isOverdue(p.proximo_contacto) || isToday(p.proximo_contacto) || isToday(p.cita_fecha) || isOverdue(p.cita_fecha);
+    });
+
+    document.getElementById('nav-badge-prospectos').textContent = activos.length;
+    document.getElementById('nav-badge-ventas').textContent = ventas.filter((v) => v.estatus_venta !== 'Cancelado').length;
+    const badgeAgenda = document.getElementById('nav-badge-agenda');
+    badgeAgenda.textContent = agendaUrgente.length;
+    badgeAgenda.hidden = agendaUrgente.length === 0;
+
+    // Ícono de tema
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    document.getElementById('icon-theme-sun').hidden = !isDark;
+    document.getElementById('icon-theme-moon').hidden = isDark;
+
+    // Estado activo en navegación escritorio y móvil
+    document.querySelectorAll('[data-view]').forEach((btn) => {
+      const active = btn.getAttribute('data-view') === ui.view;
+      btn.classList.toggle('is-active', active);
+      if (active) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    });
+
+    renderGlobalAlert();
+  }
+
+  // ---- Vista 1: Resumen (Dashboard) ----
+  function renderResumen(root) {
+    const st = S.getState();
+    const pros = S.getVisibleProspectos();
+    const ventas = S.getVisibleVentas();
+    const total = pros.length;
+    const activos = pros.filter((p) => !['Escriturado', 'Perdido / Descartado'].includes(p.etapa));
+    const sinAsignar = pros.filter((p) => !p.coordinador_id && p.etapa !== 'Perdido / Descartado');
+    const citasProximas = pros.filter((p) => p.cita_fecha && !['Realizada', 'No asistió', 'Sin cita'].includes(p.cita_estatus) && !['Escriturado', 'Perdido / Descartado'].includes(p.etapa));
+    const vencidos = activos.filter((p) => isOverdue(p.proximo_contacto) || isOverdue(p.cita_fecha));
+
+    const ventasVigentes = ventas.filter((v) => v.estatus_venta !== 'Cancelado');
+    const apartados = ventasVigentes.filter((v) => v.estatus_venta !== 'Escriturado');
+    const escriturados = ventasVigentes.filter((v) => v.estatus_venta === 'Escriturado');
+    const valorTotal = ventasVigentes.reduce((acc, v) => acc + (Number(String(v.precio_venta || 0).replace(/[^0-9.-]/g, '')) || 0), 0);
+
+    const activeDev = st.devFilter !== 'ALL' ? getDev(st.devFilter) : null;
+    const subtitle = activeDev
+      ? `${activeDev.nombre} · ${activeDev.ubicacion || 'Seguimiento comercial'}`
+      : `Constructora Esphabit · Vista consolidada de ${S.getVisibleDesarrollos().length} desarrollo${S.getVisibleDesarrollos().length === 1 ? '' : 's'}`;
+
+    // Alertas accionables
+    let alertsHtml = '';
+    if (sinAsignar.length > 0 && S.canManageVentas()) {
+      alertsHtml += `
+        <div class="action-banner">
+          <div class="action-banner-text">
+            <strong>${sinAsignar.length} prospecto${sinAsignar.length === 1 ? '' : 's'} nuevo${sinAsignar.length === 1 ? '' : 's'} sin coordinador asignado.</strong>
+            Puedes repartirlos en orden equitativo entre los coordinadores activos.
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-dash-repartir">Repartir por turno</button>
+        </div>
+      `;
+    }
+    if (vencidos.length > 0) {
+      alertsHtml += `
+        <div class="action-banner is-urgent">
+          <div class="action-banner-text">
+            <strong>${vencidos.length} seguimiento${vencidos.length === 1 ? '' : 's'} vencido${vencidos.length === 1 ? '' : 's'}</strong>
+            requieren atención hoy para no enfriar la oportunidad.
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-dash-agenda">Ir a agenda</button>
+        </div>
+      `;
+    }
+
+    // Embudo comercial (con cantidades y porcentajes para Dirección)
+    const funnelRows = S.ETAPAS.map((etapa) => {
+      const count = pros.filter((p) => p.etapa === etapa).length;
+      const pct = total ? Math.round((count / total) * 100) : 0;
+      let barClass = '';
+      if (['Precalificado', 'Cita agendada', 'En expediente'].includes(etapa)) barClass = 'is-accent';
+      else if (['Apartado', 'Escriturado'].includes(etapa)) barClass = 'is-success';
+      else if (etapa === 'Perdido / Descartado') barClass = 'is-danger';
+      return `
+        <div class="funnel-row">
+          <div class="funnel-label">${esc(etapa)}</div>
+          <div class="funnel-bar-track" aria-hidden="true">
+            <div class="funnel-bar-fill ${barClass}" style="width: ${Math.max(pct, count ? 4 : 0)}%"></div>
+          </div>
+          <div class="funnel-metric"><strong>${count}</strong><span>(${pct}%)</span></div>
+        </div>
+      `;
+    }).join('');
+
+    // Canales de captación
+    const origenesMap = {};
+    pros.forEach((p) => {
+      const o = p.origen || 'Otro';
+      origenesMap[o] = (origenesMap[o] || 0) + 1;
+    });
+    const origenesList = Object.entries(origenesMap).sort((a, b) => b[1] - a[1]);
+    const origenesHtml = origenesList.length
+      ? origenesList.map(([orig, cnt]) => {
+          const pct = total ? Math.round((cnt / total) * 100) : 0;
+          return `
+            <div class="funnel-row">
+              <div class="funnel-label">${esc(orig)}</div>
+              <div class="funnel-bar-track" aria-hidden="true">
+                <div class="funnel-bar-fill is-accent" style="width: ${Math.max(pct, 4)}%"></div>
+              </div>
+              <div class="funnel-metric"><strong>${cnt}</strong><span>(${pct}%)</span></div>
+            </div>
+          `;
+        }).join('')
+      : `<p class="page-subtitle">Aún no hay prospectos registrados en este filtro.</p>`;
+
+    // Desempeño por coordinador (solo si Dirección o Coordinador)
+    let teamHtml = '';
+    if (!S.isAsesor()) {
+      const coords = st.data.equipo.filter((u) => u.rol === 'Coordinador' && String(u.activo).toLowerCase() !== 'no');
+      const rows = coords.map((c) => {
+        const misAsesores = st.data.equipo.filter((a) => a.coordinador_id === c.id).map((a) => a.id);
+        const list = pros.filter((p) => p.coordinador_id === c.id || misAsesores.includes(p.asesor_id));
+        const asignados = list.length;
+        const avanzados = list.filter((p) => ['Precalificado', 'Cita agendada', 'En expediente', 'Apartado', 'Escriturado'].includes(p.etapa)).length;
+        const cierres = list.filter((p) => ['Apartado', 'Escriturado'].includes(p.etapa)).length;
+        const pctAvance = fmtPct(avanzados, asignados);
+        const pctCierre = fmtPct(cierres, asignados);
+        return `
+          <tr>
+            <td><div class="cell-primary">${esc(c.nombre)}</div></td>
+            <td class="tabular">${asignados}</td>
+            <td class="tabular">${avanzados} <span class="cell-secondary">(${pctAvance})</span></td>
+            <td class="tabular"><strong>${cierres}</strong> <span class="cell-secondary">(${pctCierre})</span></td>
+          </tr>
+        `;
+      }).join('');
+
+      teamHtml = `
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Desempeño por coordinación</h2>
+              <p class="card-subtitle">Avance a calificación/cita y cierre a apartado o escritura</p>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Coordinador</th>
+                  <th>Asignados</th>
+                  <th>Calificados / Cita</th>
+                  <th>Apartado / Escritura</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${rows || '<tr><td colspan="4" class="cell-secondary">Sin coordinadores registrados.</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      `;
+    }
+
+    root.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Resumen comercial</h1>
+          <p class="page-subtitle">${esc(subtitle)}</p>
+        </div>
+        <div class="page-actions">
+          <button type="button" class="btn btn-secondary" id="btn-dash-prospectos">Ver prospectos</button>
+        </div>
+      </div>
+
+      ${alertsHtml ? `<div class="action-banners">${alertsHtml}</div>` : ''}
+
+      <section class="kpi-grid" aria-label="Indicadores principales">
+        <article class="kpi-card">
+          <span class="kpi-label">Prospectos activos</span>
+          <div class="kpi-value">${activos.length}</div>
+          <div class="kpi-context">De <strong>${total}</strong> totales (${fmtPct(activos.length, total)})</div>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Citas próximas</span>
+          <div class="kpi-value">${citasProximas.length}</div>
+          <div class="kpi-context ${vencidos.length ? 'is-alert' : ''}">
+            ${vencidos.length ? `${vencidos.length} seguimiento${vencidos.length === 1 ? '' : 's'} vencido${vencidos.length === 1 ? '' : 's'}` : 'Sin seguimientos vencidos'}
+          </div>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Apartados y cierres</span>
+          <div class="kpi-value">${ventasVigentes.length}</div>
+          <div class="kpi-context is-positive">
+            <strong>${fmtPct(ventasVigentes.length, total)}</strong> conversión · ${apartados.length} apart. / ${escriturados.length} escrit.
+          </div>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Valor de ventas</span>
+          <div class="kpi-value">${fmtMoney(valorTotal)}</div>
+          <div class="kpi-context">Operaciones activas y escrituradas</div>
+        </article>
+      </section>
+
+      <div class="grid-dashboard">
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Embudo comercial</h2>
+              <p class="card-subtitle">Distribución actual de prospectos por etapa y porcentaje</p>
+            </div>
+          </div>
+          <div class="funnel-list">${funnelRows}</div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Origen de prospectos</h2>
+              <p class="card-subtitle">Participación por canal de captación</p>
+            </div>
+          </div>
+          <div class="funnel-list">${origenesHtml}</div>
+        </section>
+      </div>
+
+      ${teamHtml}
+    `;
+
+    root.querySelector('#btn-dash-prospectos')?.addEventListener('click', () => navigate('prospectos'));
+    root.querySelector('#btn-dash-agenda')?.addEventListener('click', () => navigate('agenda'));
+    root.querySelector('#btn-dash-repartir')?.addEventListener('click', handleRepartirTurno);
+  }
+
+  // ---- Vista 2: Prospectos (Tabla + Tablero + Tarjetas móvil) ----
+  function getFilteredProspectos() {
+    const f = ui.filters;
+    const q = norm(f.q);
+    return S.getVisibleProspectos().filter((p) => {
+      if (f.etapa !== 'ALL' && p.etapa !== f.etapa) return false;
+      if (f.origen !== 'ALL' && p.origen !== f.origen) return false;
+      if (f.calif !== 'ALL' && p.calificacion !== f.calif) return false;
+      if (f.soloSinAsignar && p.coordinador_id) return false;
+      if (f.resp !== 'ALL') {
+        if (f.resp === 'UNASSIGNED') {
+          if (p.coordinador_id) return false;
+        } else if (p.coordinador_id !== f.resp && p.asesor_id !== f.resp) {
+          return false;
+        }
+      }
+      if (q) {
+        const dev = getDev(p.desarrollo_id);
+        const hay = norm([
+          p.id, p.nombre, p.telefono, p.empresa_trabajo,
+          p.unidad_interes, p.prototipo_interes, p.notas, dev?.nombre
+        ].join(' '));
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  function renderProspectos(root) {
+    const st = S.getState();
+    const list = getFilteredProspectos();
+    const allVis = S.getVisibleProspectos();
+    const sinAsignarCount = allVis.filter((p) => !p.coordinador_id && p.etapa !== 'Perdido / Descartado').length;
+    const showDevCol = st.devFilter === 'ALL' && S.getVisibleDesarrollos().length > 1;
+
+    const teamOpts = st.data.equipo
+      .filter((u) => ['Coordinador', 'Asesor'].includes(u.rol) && String(u.activo).toLowerCase() !== 'no')
+      .map((u) => `<option value="${esc(u.id)}"${ui.filters.resp === u.id ? ' selected' : ''}>${esc(u.nombre)} (${esc(u.rol)})</option>`)
+      .join('');
+
+    let bodyHtml = '';
+    if (list.length === 0) {
+      bodyHtml = `
+        <div class="empty-state">
+          <h3>Sin prospectos con estos filtros</h3>
+          <p>Ajusta la búsqueda o registra un nuevo prospecto para comenzar su seguimiento.</p>
+          <div style="display:flex; gap:10px; margin-top:6px;">
+            <button type="button" class="btn btn-secondary" id="btn-limpiar-filtros">Limpiar filtros</button>
+            <button type="button" class="btn btn-primary" id="btn-empty-nuevo">Nuevo prospecto</button>
+          </div>
+        </div>
+      `;
+    } else if (ui.prospectsMode === 'tablero') {
+      const cols = S.ETAPAS.map((etapa) => {
+        const items = list.filter((p) => p.etapa === etapa);
+        const cards = items.map((p) => {
+          const coord = getUser(p.coordinador_id);
+          const asesor = getUser(p.asesor_id);
+          const respName = asesor ? asesor.nombre : (coord ? coord.nombre : 'Sin asignar');
+          const overdue = isOverdue(p.proximo_contacto) && !['Escriturado', 'Perdido / Descartado'].includes(p.etapa);
+          return `
+            <article class="board-card" data-open-prospect="${esc(p.id)}" tabindex="0">
+              <div style="display:flex; justify-content:space-between; gap:6px; align-items:flex-start;">
+                <div class="cell-primary">${esc(p.nombre)}</div>
+                <span class="badge ${califBadgeClass(p.calificacion)}">${esc(p.calificacion || 'Sin definir')}</span>
+              </div>
+              <div class="cell-secondary">${esc(p.telefono)} · ${esc(p.origen)}</div>
+              <div class="cell-secondary">${esc(p.tipo_credito || 'Por definir')}${p.monto_credito ? ' · ' + fmtMoney(p.monto_credito) : ''}</div>
+              <div class="board-card-foot">
+                <span>${esc(respName)}</span>
+                <span style="${overdue ? 'color:var(--peligro);font-weight:600;' : ''}">${p.proximo_contacto ? fmtDateShort(p.proximo_contacto) : 'Sin fecha'}</span>
+              </div>
+            </article>
+          `;
+        }).join('');
+        return `
+          <div class="board-col">
+            <div class="board-col-head">
+              <span class="board-col-title">${esc(etapa)}</span>
+              <span class="board-count tabular">${items.length}</span>
+            </div>
+            ${cards || '<div class="cell-secondary" style="padding:8px 4px;">Sin prospectos</div>'}
+          </div>
+        `;
+      }).join('');
+      bodyHtml = `<div class="board-scroll">${cols}</div>`;
+    } else {
+      // Tabla (escritorio) + Tarjetas (móvil)
+      const rowsHtml = list.map((p) => {
+        const dev = getDev(p.desarrollo_id);
+        const coord = getUser(p.coordinador_id);
+        const asesor = getUser(p.asesor_id);
+        const overdue = isOverdue(p.proximo_contacto) && !['Escriturado', 'Perdido / Descartado'].includes(p.etapa);
+        const today = isToday(p.proximo_contacto);
+        return `
+          <tr class="is-clickable" data-open-prospect="${esc(p.id)}">
+            <td>
+              <div class="cell-primary">${esc(p.nombre)}</div>
+              <div class="cell-secondary">${esc(p.telefono)} · ${esc(p.id)}</div>
+            </td>
+            ${showDevCol ? `<td><span style="display:inline-flex;align-items:center;gap:6px;"><span class="dev-dot" style="background:${esc(dev?.color_acento || '#B68E50')}"></span>${esc(dev?.nombre || '—')}</span></td>` : ''}
+            <td>
+              <span class="badge ${stageBadgeClass(p.etapa)}"><span class="badge-dot"></span>${esc(p.etapa)}</span>
+              <div class="cell-secondary">${esc(p.calificacion || 'Sin definir')}</div>
+            </td>
+            <td>
+              <div>${esc(p.tipo_credito || 'Por definir')}</div>
+              <div class="cell-secondary tabular">${p.monto_credito ? fmtMoney(p.monto_credito) : (p.prototipo_interes || '—')}</div>
+            </td>
+            <td>
+              <div>${esc(coord ? coord.nombre : 'Sin asignar')}</div>
+              ${asesor ? `<div class="cell-secondary">Asesor: ${esc(asesor.nombre)}</div>` : ''}
+            </td>
+            <td>
+              <div class="cell-secondary" style="${overdue ? 'color:var(--peligro);font-weight:600;' : (today ? 'color:var(--acento-texto);font-weight:600;' : '')}">
+                ${p.proximo_contacto ? (overdue ? 'Vencido · ' : (today ? 'Hoy · ' : '')) + fmtDateShort(p.proximo_contacto) : 'Sin agendar'}
+              </div>
+              <div class="cell-secondary">${esc(p.origen || '—')}</div>
+            </td>
+            <td>
+              <div class="cell-actions">
+                <a href="${esc(waUrl(p.telefono))}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm" data-stop-prop="1" title="Abrir WhatsApp">WhatsApp</a>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      const cardsHtml = list.map((p) => {
+        const coord = getUser(p.coordinador_id);
+        const asesor = getUser(p.asesor_id);
+        const overdue = isOverdue(p.proximo_contacto) && !['Escriturado', 'Perdido / Descartado'].includes(p.etapa);
+        return `
+          <article class="prospect-card" data-open-prospect="${esc(p.id)}">
+            <div class="prospect-card-top">
+              <div>
+                <div class="cell-primary">${esc(p.nombre)}</div>
+                <div class="cell-secondary">${esc(p.telefono)} · ${esc(p.origen)}</div>
+              </div>
+              <span class="badge ${stageBadgeClass(p.etapa)}"><span class="badge-dot"></span>${esc(p.etapa)}</span>
+            </div>
+            <div class="prospect-card-meta">
+              <span>${esc(p.tipo_credito || 'Por definir')}${p.monto_credito ? ' · ' + fmtMoney(p.monto_credito) : ''}</span>
+              <span>Resp.: ${esc(asesor ? asesor.nombre : (coord ? coord.nombre : 'Sin asignar'))}</span>
+              <span style="${overdue ? 'color:var(--peligro);font-weight:600;' : ''}">
+                Próx.: ${p.proximo_contacto ? fmtDateShort(p.proximo_contacto) : 'Sin agendar'}
+              </span>
+            </div>
+          </article>
+        `;
+      }).join('');
+
+      bodyHtml = `
+        <div class="table-card has-mobile-cards">
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Prospecto</th>
+                  ${showDevCol ? '<th>Desarrollo</th>' : ''}
+                  <th>Etapa</th>
+                  <th>Crédito / Interés</th>
+                  <th>Responsable</th>
+                  <th>Seguimiento</th>
+                  <th style="text-align:right;">Acción</th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
+        </div>
+        <div class="mobile-cards">${cardsHtml}</div>
+      `;
+    }
+
+    root.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Prospectos</h1>
+          <p class="page-subtitle">Mostrando ${list.length} de ${allVis.length} prospectos visibles para tu perfil</p>
+        </div>
+        <div class="page-actions">
+          ${sinAsignarCount > 0 && S.canManageVentas() ? `<button type="button" class="btn btn-secondary" id="btn-pros-repartir">Repartir por turno (${sinAsignarCount})</button>` : ''}
+          <div class="segmented" role="group" aria-label="Modo de visualización">
+            <button type="button" data-pmode="tabla" class="${ui.prospectsMode === 'tabla' ? 'is-active' : ''}">Tabla</button>
+            <button type="button" data-pmode="tablero" class="${ui.prospectsMode === 'tablero' ? 'is-active' : ''}">Tablero</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <div class="toolbar-filters">
+          <div class="search-box">
+            <svg class="search-box-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="search" id="input-search-pros" placeholder="Buscar nombre, teléfono, empresa…" value="${esc(ui.filters.q)}" aria-label="Buscar prospectos">
+            ${ui.filters.q ? `<button type="button" class="search-clear" id="btn-clear-search" aria-label="Borrar búsqueda">✕</button>` : ''}
+          </div>
+
+          <select class="filter-select" id="filter-etapa" aria-label="Filtrar por etapa">
+            <option value="ALL">Todas las etapas</option>
+            ${S.ETAPAS.map((e) => `<option value="${esc(e)}"${ui.filters.etapa === e ? ' selected' : ''}>${esc(e)}</option>`).join('')}
+          </select>
+
+          ${!S.isAsesor() ? `
+            <select class="filter-select" id="filter-resp" aria-label="Filtrar por responsable">
+              <option value="ALL">Todo el equipo</option>
+              <option value="UNASSIGNED"${ui.filters.resp === 'UNASSIGNED' ? ' selected' : ''}>Sin asignar</option>
+              ${teamOpts}
+            </select>
+          ` : ''}
+
+          <select class="filter-select" id="filter-origen" aria-label="Filtrar por origen">
+            <option value="ALL">Todos los orígenes</option>
+            ${S.ORIGENES.map((o) => `<option value="${esc(o)}"${ui.filters.origen === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+
+      ${bodyHtml}
+    `;
+
+    // Listeners de filtros
+    const searchEl = root.querySelector('#input-search-pros');
+    searchEl?.addEventListener('input', (e) => {
+      const val = e.target.value;
+      clearTimeout(ui.searchTimer);
+      ui.searchTimer = setTimeout(() => {
+        ui.filters.q = val;
+        renderActiveView();
+        const nextInput = document.getElementById('input-search-pros');
+        if (nextInput) {
+          nextInput.focus();
+          nextInput.setSelectionRange(val.length, val.length);
+        }
+      }, 180);
+    });
+    root.querySelector('#btn-clear-search')?.addEventListener('click', () => {
+      ui.filters.q = '';
+      renderActiveView();
+    });
+    root.querySelector('#filter-etapa')?.addEventListener('change', (e) => { ui.filters.etapa = e.target.value; renderActiveView(); });
+    root.querySelector('#filter-resp')?.addEventListener('change', (e) => { ui.filters.resp = e.target.value; renderActiveView(); });
+    root.querySelector('#filter-origen')?.addEventListener('change', (e) => { ui.filters.origen = e.target.value; renderActiveView(); });
+    root.querySelectorAll('[data-pmode]').forEach((b) => {
+      b.addEventListener('click', () => { ui.prospectsMode = b.getAttribute('data-pmode'); renderActiveView(); });
+    });
+    root.querySelector('#btn-pros-repartir')?.addEventListener('click', handleRepartirTurno);
+    root.querySelector('#btn-limpiar-filtros')?.addEventListener('click', () => {
+      ui.filters = { q: '', etapa: 'ALL', resp: 'ALL', origen: 'ALL', calif: 'ALL', soloSinAsignar: false };
+      renderActiveView();
+    });
+    root.querySelector('#btn-empty-nuevo')?.addEventListener('click', () => openProspectModal(null));
+
+    // Abrir ficha al tocar fila o tarjeta
+    root.querySelectorAll('[data-open-prospect]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('[data-stop-prop]')) return;
+        openProspectDrawer(el.getAttribute('data-open-prospect'));
+      });
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openProspectDrawer(el.getAttribute('data-open-prospect'));
+        }
+      });
+    });
+  }
+
+  // ---- Vista 3: Agenda (Citas y seguimientos) ----
+  function renderAgenda(root) {
+    const today = S.nowDate();
+    const in7 = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+    const activos = S.getVisibleProspectos().filter((p) => !['Escriturado', 'Perdido / Descartado'].includes(p.etapa));
+
+    const items = [];
+    activos.forEach((p) => {
+      if (p.cita_fecha && !['Realizada', 'No asistió', 'Sin cita'].includes(p.cita_estatus)) {
+        items.push({ kind: 'Cita', date: p.cita_fecha, day: p.cita_fecha.slice(0, 10), prospecto: p });
+      }
+      if (p.proximo_contacto) {
+        items.push({ kind: 'Seguimiento', date: p.proximo_contacto, day: p.proximo_contacto.slice(0, 10), prospecto: p });
+      }
+    });
+    items.sort((a, b) => a.date.localeCompare(b.date));
+
+    const vencidos = items.filter((i) => i.day < today);
+    const hoyList = items.filter((i) => i.day === today);
+    const proximos = items.filter((i) => i.day > today && i.day <= in7);
+
+    const renderGroup = (title, list, isOverdueGroup) => {
+      if (!list.length) return '';
+      return `
+        <section class="agenda-group">
+          <h2 class="agenda-group-title">
+            <span>${esc(title)}</span>
+            <span class="badge ${isOverdueGroup ? 'badge-danger' : 'badge-neutral'}">${list.length}</span>
+          </h2>
+          <div class="agenda-list">
+            ${list.map((item) => {
+              const p = item.prospecto;
+              const coord = getUser(p.coordinador_id);
+              const asesor = getUser(p.asesor_id);
+              return `
+                <article class="agenda-item ${isOverdueGroup ? 'is-overdue' : ''}">
+                  <div class="agenda-item-main">
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                      <span class="badge ${item.kind === 'Cita' ? 'badge-accent' : 'badge-info'}">${esc(item.kind)}</span>
+                      <span class="cell-primary">${esc(p.nombre)}</span>
+                      <span class="cell-secondary">${esc(fmtDateShort(item.date))}</span>
+                    </div>
+                    <div class="cell-secondary">
+                      ${esc(p.etapa)} · ${esc(p.telefono)} · Resp.: ${esc(asesor ? asesor.nombre : (coord ? coord.nombre : 'Sin asignar'))}
+                    </div>
+                  </div>
+                  <div class="agenda-item-actions">
+                    <a href="${esc(waUrl(p.telefono))}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">WhatsApp</a>
+                    <button type="button" class="btn btn-primary btn-sm" data-open-prospect="${esc(p.id)}">Registrar avance</button>
+                  </div>
+                </article>
+              `;
+            }).join('')}
+          </div>
+        </section>
+      `;
+    };
+
+    const empty = !vencidos.length && !hoyList.length && !proximos.length;
+
+    root.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Agenda comercial</h1>
+          <p class="page-subtitle">Citas y seguimientos programados para los próximos 7 días</p>
+        </div>
+      </div>
+
+      ${empty ? `
+        <div class="empty-state">
+          <h3>Sin pendientes próximos</h3>
+          <p>No tienes citas ni seguimientos vencidos o programados para los siguientes 7 días.</p>
+          <button type="button" class="btn btn-primary" id="btn-agenda-ir-pros">Revisar prospectos</button>
+        </div>
+      ` : `
+        ${renderGroup('Vencidos', vencidos, true)}
+        ${renderGroup('Para hoy', hoyList, false)}
+        ${renderGroup('Próximos 7 días', proximos, false)}
+      `}
+    `;
+
+    root.querySelector('#btn-agenda-ir-pros')?.addEventListener('click', () => navigate('prospectos'));
+    root.querySelectorAll('[data-open-prospect]').forEach((b) => {
+      b.addEventListener('click', () => openProspectDrawer(b.getAttribute('data-open-prospect')));
+    });
+  }
+
+  // ---- Vista 4: Ventas (Apartados y Escrituras) ----
+  function renderVentas(root) {
+    const ventas = S.getVisibleVentas();
+    const vigentes = ventas.filter((v) => v.estatus_venta !== 'Cancelado');
+    const apartados = vigentes.filter((v) => v.estatus_venta !== 'Escriturado');
+    const escriturados = vigentes.filter((v) => v.estatus_venta === 'Escriturado');
+    const valorTotal = vigentes.reduce((sum, v) => sum + (Number(String(v.precio_venta || 0).replace(/[^0-9.-]/g, '')) || 0), 0);
+
+    const rowsHtml = ventas.map((v) => {
+      const dev = getDev(v.desarrollo_id);
+      const coord = getUser(v.coordinador_id);
+      return `
+        <tr class="${S.canManageVentas() ? 'is-clickable' : ''}" data-edit-venta="${esc(v.id)}">
+          <td>
+            <div class="cell-primary">${esc(v.cliente)}</div>
+            <div class="cell-secondary">${esc(v.id)} · ${esc(v.telefono)}</div>
+          </td>
+          <td>
+            <div>${esc(dev?.nombre || '—')}</div>
+            <div class="cell-secondary">${esc(v.unidad || v.prototipo || '—')}</div>
+          </td>
+          <td>
+            <span class="badge ${ventaBadgeClass(v.estatus_venta)}"><span class="badge-dot"></span>${esc(v.estatus_venta)}</span>
+            <div class="cell-secondary">${esc(v.tipo_credito || '—')}</div>
+          </td>
+          <td class="tabular">
+            <div class="cell-primary">${fmtMoney(v.precio_venta)}</div>
+            <div class="cell-secondary">Apartado: ${fmtMoney(v.monto_apartado)}</div>
+          </td>
+          <td>
+            <div>${esc(coord?.nombre || '—')}</div>
+            <div class="cell-secondary">${esc(v.origen || '—')}</div>
+          </td>
+          <td>
+            <div class="cell-secondary">Apart.: ${fmtDateShort(v.fecha_apartado)}</div>
+            <div class="cell-secondary">Escrit.: ${fmtDateShort(v.fecha_escritura)}</div>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    const cardsHtml = ventas.map((v) => `
+      <article class="prospect-card" data-edit-venta="${esc(v.id)}">
+        <div class="prospect-card-top">
+          <div>
+            <div class="cell-primary">${esc(v.cliente)}</div>
+            <div class="cell-secondary">${esc(v.unidad || v.prototipo || '—')} · ${esc(v.tipo_credito)}</div>
+          </div>
+          <span class="badge ${ventaBadgeClass(v.estatus_venta)}"><span class="badge-dot"></span>${esc(v.estatus_venta)}</span>
+        </div>
+        <div class="prospect-card-meta">
+          <strong class="tabular">${fmtMoney(v.precio_venta)}</strong>
+          <span>Apartado: ${fmtDateShort(v.fecha_apartado)}</span>
+          ${v.fecha_escritura ? `<span>Escritura: ${fmtDateShort(v.fecha_escritura)}</span>` : ''}
+        </div>
+      </article>
+    `).join('');
+
+    root.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Ventas y apartados</h1>
+          <p class="page-subtitle">Control de reservas, trámite de crédito y escrituración</p>
+        </div>
+        <div class="page-actions">
+          ${S.canManageVentas() ? `<button type="button" class="btn btn-primary" id="btn-nueva-venta">Registrar venta</button>` : ''}
+        </div>
+      </div>
+
+      <section class="kpi-grid">
+        <article class="kpi-card">
+          <span class="kpi-label">Operaciones vigentes</span>
+          <div class="kpi-value">${vigentes.length}</div>
+          <div class="kpi-context">${ventas.length - vigentes.length} cancelada${ventas.length - vigentes.length === 1 ? '' : 's'}</div>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">En apartado / trámite</span>
+          <div class="kpi-value">${apartados.length}</div>
+          <div class="kpi-context">${fmtPct(apartados.length, vigentes.length)} de las vigentes</div>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Escrituradas</span>
+          <div class="kpi-value">${escriturados.length}</div>
+          <div class="kpi-context is-positive">${fmtPct(escriturados.length, vigentes.length)} tasa de escrituración</div>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Monto total</span>
+          <div class="kpi-value">${fmtMoney(valorTotal)}</div>
+          <div class="kpi-context">Suma de operaciones vigentes</div>
+        </article>
+      </section>
+
+      ${ventas.length === 0 ? `
+        <div class="empty-state">
+          <h3>Aún no hay ventas registradas</h3>
+          <p>Cuando un prospecto realice su apartado, regístralo aquí o directamente desde su ficha.</p>
+          ${S.canManageVentas() ? `<button type="button" class="btn btn-primary" id="btn-empty-venta">Registrar primera venta</button>` : ''}
+        </div>
+      ` : `
+        <div class="table-card has-mobile-cards">
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Cliente</th>
+                  <th>Desarrollo / Unidad</th>
+                  <th>Estatus / Crédito</th>
+                  <th>Monto</th>
+                  <th>Coordinador / Origen</th>
+                  <th>Fechas</th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
+        </div>
+        <div class="mobile-cards">${cardsHtml}</div>
+      `}
+    `;
+
+    root.querySelector('#btn-nueva-venta')?.addEventListener('click', () => openVentaModal(null, null));
+    root.querySelector('#btn-empty-venta')?.addEventListener('click', () => openVentaModal(null, null));
+    if (S.canManageVentas()) {
+      root.querySelectorAll('[data-edit-venta]').forEach((el) => {
+        el.addEventListener('click', () => {
+          const v = S.getState().data.ventas.find((x) => x.id === el.getAttribute('data-edit-venta'));
+          if (v) openVentaModal(v, null);
+        });
+      });
+    }
+  }
+
+  // ---- Vista 5: Ajustes (Desarrollos, Equipo y Conexión Google Sheets) ----
+  function renderAjustes(root) {
+    const st = S.getState();
+    const isAdmin = S.canManageSettings();
+
+    let tabHtml = '';
+    if (ui.ajustesTab === 'desarrollos') {
+      const cards = st.data.desarrollos.map((d) => {
+        const count = st.data.prospectos.filter((p) => p.desarrollo_id === d.id).length;
+        return `
+          <article class="dev-card">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
+              <div style="display:flex; align-items:center; gap:10px;">
+                <span class="dev-dot" style="background:${esc(d.color_acento || '#B68E50')}"></span>
+                <div>
+                  <h3 style="font-size:17px;">${esc(d.nombre)}</h3>
+                  <div class="cell-secondary">${esc(d.tipo || 'Vivienda')} · ${esc(d.id)}</div>
+                </div>
+              </div>
+              <span class="badge ${d.estatus === 'Activo' ? 'badge-success' : 'badge-neutral'}">${esc(d.estatus || 'Activo')}</span>
+            </div>
+            <div class="cell-secondary">${esc(d.ubicacion || 'Sin ubicación')}</div>
+            <div class="detail-grid" style="padding-top:6px;">
+              <div>
+                <div class="detail-kv-label">Precio desde</div>
+                <div class="detail-kv-val tabular">${fmtMoney(d.precio_desde)}</div>
+              </div>
+              <div>
+                <div class="detail-kv-label">Prospectos</div>
+                <div class="detail-kv-val tabular">${count}</div>
+              </div>
+            </div>
+            <div class="cell-secondary"><strong>Prototipos:</strong> ${esc(String(d.prototipos || '—').replace(/\|/g, ' · '))}</div>
+            ${isAdmin ? `<div style="margin-top:auto; padding-top:8px;"><button type="button" class="btn btn-secondary btn-sm" data-edit-dev="${esc(d.id)}">Editar desarrollo</button></div>` : ''}
+          </article>
+        `;
+      }).join('');
+
+      tabHtml = `
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Desarrollos de Esphabit</h2>
+            <p class="card-subtitle">Agrega nuevos fraccionamientos o proyectos cuando la constructora lance etapas o plazas nuevas</p>
+          </div>
+          ${isAdmin ? `<button type="button" class="btn btn-primary" id="btn-nuevo-dev">Agregar desarrollo</button>` : ''}
+        </div>
+        ${!isAdmin ? `<div class="role-notice" style="margin-bottom:16px;">Solo Dirección / Admin puede crear o editar desarrollos.</div>` : ''}
+        <div class="dev-cards">${cards}</div>
+      `;
+    } else if (ui.ajustesTab === 'equipo') {
+      const rows = st.data.equipo.map((u) => {
+        const jefe = u.coordinador_id ? getUser(u.coordinador_id) : null;
+        return `
+          <tr>
+            <td>
+              <div class="cell-primary">${esc(u.nombre)}</div>
+              <div class="cell-secondary">${esc(u.telefono || u.correo || u.id)}</div>
+            </td>
+            <td><span class="badge ${u.rol.includes('Admin') ? 'badge-info' : (u.rol === 'Coordinador' ? 'badge-accent' : 'badge-neutral')}">${esc(u.rol)}</span></td>
+            <td>${esc(jefe ? jefe.nombre : '—')}</td>
+            <td>${esc(u.desarrollos || 'Todos')}</td>
+            <td><span class="badge ${String(u.activo).toLowerCase() !== 'no' ? 'badge-success' : 'badge-danger'}">${String(u.activo).toLowerCase() !== 'no' ? 'Activo' : 'Inactivo'}</span></td>
+            <td style="text-align:right;">
+              ${isAdmin ? `<button type="button" class="btn btn-secondary btn-sm" data-edit-user="${esc(u.id)}">Editar</button>` : '—'}
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      tabHtml = `
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Equipo y permisos</h2>
+            <p class="card-subtitle">Dirección ve todo · Coordinadores gestionan su célula y procesos críticos · Asesores cargan prospectos y seguimiento</p>
+          </div>
+          ${isAdmin ? `<button type="button" class="btn btn-primary" id="btn-nuevo-user">Agregar miembro</button>` : ''}
+        </div>
+        <div class="table-card">
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Persona</th>
+                  <th>Rol</th>
+                  <th>Reporta a</th>
+                  <th>Desarrollos</th>
+                  <th>Estatus</th>
+                  <th style="text-align:right;">Acción</th>
+                </tr>
+              </thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    } else {
+      // Tab Conexión Google Sheets y respaldos
+      const connected = st.mode === 'sheets';
+      tabHtml = `
+        <div class="grid-2">
+          <section class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Conexión con Google Sheets</h2>
+                <p class="card-subtitle">${connected ? 'Sincronizando en vivo con CRM_Esphabit_BD' : 'Actualmente usando datos ficticios de demostración'}</p>
+              </div>
+              <span class="badge ${connected ? 'badge-success' : 'badge-accent'}">${connected ? 'Conectado' : 'Demostración'}</span>
+            </div>
+
+            <form id="form-sheets-connect" class="form-stack">
+              <div class="field">
+                <label for="cfg-sheets-url">URL de la aplicación web (Google Apps Script)</label>
+                <input type="url" id="cfg-sheets-url" placeholder="https://script.google.com/macros/s/.../exec" value="${esc(st.sheetsUrl)}" required>
+                <span class="field-help">Se obtiene al implementar el archivo apps-script/Code.gs en tu hoja CRM_Esphabit_BD.</span>
+              </div>
+              <div class="field">
+                <label for="cfg-sheets-pin">Tu PIN de acceso (pestaña Equipo)</label>
+                <input type="password" inputmode="numeric" id="cfg-sheets-pin" placeholder="Ej. 1000" value="${esc(st.sheetsPin)}" required>
+                <span class="field-help">Identifica tu perfil (Dirección, Coordinador o Asesor) de forma segura.</span>
+              </div>
+              <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                <button type="submit" class="btn btn-primary" id="btn-connect-sheets">${connected ? 'Actualizar conexión' : 'Conectar con Google Sheets'}</button>
+                ${connected ? `<button type="button" class="btn btn-secondary" id="btn-to-demo">Volver a demostración</button>` : ''}
+              </div>
+            </form>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Respaldos y utilidades</h2>
+                <p class="card-subtitle">Descarga tus tablas en CSV compatibles con Excel o Google Sheets</p>
+              </div>
+            </div>
+            <div class="form-stack">
+              <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-secondary" id="btn-export-pros">Descargar prospectos (CSV)</button>
+                <button type="button" class="btn btn-secondary" id="btn-export-ventas">Descargar ventas (CSV)</button>
+              </div>
+              ${!connected ? `
+                <div class="role-notice">
+                  <strong>Modo demostración activo:</strong> los cambios que hagas se guardan solo en este navegador para pruebas.
+                  <div style="margin-top:10px;">
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-reset-demo">Restaurar datos de ejemplo</button>
+                  </div>
+                </div>
+              ` : ''}
+              <div class="role-notice">
+                <strong>Pasos para activar Google Sheets (una sola vez):</strong><br>
+                1. Abre tu hoja <strong>CRM_Esphabit_BD</strong>.<br>
+                2. Ve a <strong>Extensiones → Apps Script</strong> y pega el archivo <code>apps-script/Code.gs</code> del repositorio.<br>
+                3. Haz clic en <strong>Implementar → Nueva implementación → Aplicación web</strong> (Ejecutar como: Yo · Acceso: Cualquier persona).<br>
+                4. Pega la URL aquí y entra con tu PIN de la pestaña <strong>Equipo</strong>.
+              </div>
+            </div>
+          </section>
+        </div>
+      `;
+    }
+
+    root.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Ajustes</h1>
+          <p class="page-subtitle">Desarrollos de Esphabit, roles del equipo y base de datos en Google Sheets</p>
+        </div>
+      </div>
+
+      <div class="tabs-bar" role="tablist">
+        <button type="button" class="tab-btn ${ui.ajustesTab === 'desarrollos' ? 'is-active' : ''}" data-atab="desarrollos" role="tab">Desarrollos</button>
+        <button type="button" class="tab-btn ${ui.ajustesTab === 'equipo' ? 'is-active' : ''}" data-atab="equipo" role="tab">Equipo y roles</button>
+        <button type="button" class="tab-btn ${ui.ajustesTab === 'conexion' ? 'is-active' : ''}" data-atab="conexion" role="tab">Google Sheets y respaldos</button>
+      </div>
+
+      ${tabHtml}
+    `;
+
+    root.querySelectorAll('[data-atab]').forEach((b) => {
+      b.addEventListener('click', () => { ui.ajustesTab = b.getAttribute('data-atab'); renderActiveView(); });
+    });
+    root.querySelector('#btn-nuevo-dev')?.addEventListener('click', () => openDevModal(null));
+    root.querySelectorAll('[data-edit-dev]').forEach((b) => {
+      b.addEventListener('click', () => openDevModal(getDev(b.getAttribute('data-edit-dev'))));
+    });
+    root.querySelector('#btn-nuevo-user')?.addEventListener('click', () => openUserModal(null));
+    root.querySelectorAll('[data-edit-user]').forEach((b) => {
+      b.addEventListener('click', () => openUserModal(getUser(b.getAttribute('data-edit-user'))));
+    });
+    root.querySelector('#form-sheets-connect')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = root.querySelector('#btn-connect-sheets');
+      const url = root.querySelector('#cfg-sheets-url').value.trim();
+      const pin = root.querySelector('#cfg-sheets-pin').value.trim();
+      btn.disabled = true;
+      btn.textContent = 'Conectando…';
+      try {
+        await S.connectSheets(url, pin);
+        showToast('Conectado a Google Sheets correctamente.');
+      } catch (err) {
+        showToast(err.message || 'No se pudo conectar.', { isError: true });
+      } finally {
+        btn.disabled = false;
+        renderActiveView();
+      }
+    });
+    root.querySelector('#btn-to-demo')?.addEventListener('click', () => {
+      S.switchToDemo(false);
+      showToast('Cambiaste a Modo demostración.');
+    });
+    root.querySelector('#btn-reset-demo')?.addEventListener('click', () => {
+      S.switchToDemo(true);
+      showToast('Datos de demostración restaurados.');
+    });
+    root.querySelector('#btn-export-pros')?.addEventListener('click', () => exportCSV('prospectos_esphabit.csv', S.getVisibleProspectos()));
+    root.querySelector('#btn-export-ventas')?.addEventListener('click', () => exportCSV('ventas_esphabit.csv', S.getVisibleVentas()));
+  }
+
+  // ---- Drawer: Ficha de Prospecto y Bitácora ----
+  function openProspectDrawer(id) {
+    ui.drawerProspectId = id;
+    renderDrawerContent();
+    document.getElementById('drawer-backdrop').hidden = false;
+    document.getElementById('drawer').hidden = false;
+  }
+
+  function closeDrawer() {
+    ui.drawerProspectId = null;
+    document.getElementById('drawer-backdrop').hidden = true;
+    document.getElementById('drawer').hidden = true;
+  }
+
+  function renderDrawerContent() {
+    if (!ui.drawerProspectId) return;
+    const st = S.getState();
+    const p = st.data.prospectos.find((x) => x.id === ui.drawerProspectId);
+    if (!p) { closeDrawer(); return; }
+
+    const dev = getDev(p.desarrollo_id);
+    const coord = getUser(p.coordinador_id);
+    const asesor = getUser(p.asesor_id);
+    const segs = st.data.seguimientos.filter((s) => s.prospecto_id === p.id);
+    const canCrit = S.canEditCriticalStage();
+
+    document.getElementById('drawer-kicker').textContent = `${p.id} · ${dev ? dev.nombre : 'Sin desarrollo'}`;
+    document.getElementById('drawer-title').textContent = p.nombre;
+
+    const stagePills = S.ETAPAS.map((et) => {
+      const selected = p.etapa === et;
+      const locked = !canCrit && S.ETAPAS_CRITICAS.includes(et) && !selected;
+      return `<button type="button" class="choice-pill ${selected ? 'is-selected' : ''}" data-stage-pick="${esc(et)}" ${locked ? 'disabled title="Solo Coordinador o Dirección"' : ''}>${esc(et)}</button>`;
+    }).join('');
+
+    const segStageOpts = S.ETAPAS.map((et) => {
+      const locked = !canCrit && S.ETAPAS_CRITICAS.includes(et) && et !== p.etapa;
+      return `<option value="${esc(et)}"${et === p.etapa ? ' selected' : ''}${locked ? ' disabled' : ''}>${esc(et)}${locked ? ' (solo Coord./Dir.)' : ''}</option>`;
+    }).join('');
+
+    const body = document.getElementById('drawer-body');
+    body.innerHTML = `
+      <div class="quick-contact-bar">
+        <a href="${esc(waUrl(p.telefono, `Hola ${p.nombre.split(' ')[0]}, te saludo de ${dev ? dev.nombre : 'Esphabit'} para dar seguimiento a tu interés en vivienda.`))}" target="_blank" rel="noopener" class="btn btn-whatsapp btn-sm">Escribir por WhatsApp</a>
+        <a href="tel:${esc(cleanPhone(p.telefono))}" class="btn btn-secondary btn-sm">Llamar</a>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-drawer-edit">Editar ficha</button>
+        ${S.canManageVentas() ? `<button type="button" class="btn btn-primary btn-sm" id="btn-drawer-venta">Registrar apartado / venta</button>` : ''}
+      </div>
+
+      <section class="detail-section">
+        <h3 class="detail-section-title">Etapa del proceso</h3>
+        <div class="choice-pills">${stagePills}</div>
+        ${!canCrit ? `<div class="role-notice">Como <strong>Asesor</strong> puedes actualizar prospección y citas. Los procesos importantes (<em>Precalificado, En expediente, Apartado, Escriturado, Perdido</em>) los actualiza tu Coordinador o Dirección.</div>` : ''}
+      </section>
+
+      <section class="detail-section">
+        <h3 class="detail-section-title">Datos del prospecto</h3>
+        <div class="detail-grid">
+          <div><div class="detail-kv-label">Teléfono</div><div class="detail-kv-val tabular">${esc(p.telefono || '—')}</div></div>
+          <div><div class="detail-kv-label">Origen</div><div class="detail-kv-val">${esc(p.origen || '—')}</div></div>
+          <div><div class="detail-kv-label">Coordinador</div><div class="detail-kv-val">${esc(coord ? coord.nombre : 'Sin asignar')}</div></div>
+          <div><div class="detail-kv-label">Asesor</div><div class="detail-kv-val">${esc(asesor ? asesor.nombre : '—')}</div></div>
+          <div><div class="detail-kv-label">Crédito / Monto</div><div class="detail-kv-val tabular">${esc(p.tipo_credito || '—')}${p.monto_credito ? ' · ' + fmtMoney(p.monto_credito) : ''}</div></div>
+          <div><div class="detail-kv-label">Prototipo / Unidad</div><div class="detail-kv-val">${esc([p.prototipo_interes, p.unidad_interes].filter(Boolean).join(' · ') || '—')}</div></div>
+          <div><div class="detail-kv-label">Empresa / NSS</div><div class="detail-kv-val">${esc(p.empresa_trabajo || '—')} · NSS: ${esc(p.nss_capturado || 'No')}</div></div>
+          <div><div class="detail-kv-label">Cita</div><div class="detail-kv-val">${p.cita_fecha ? esc(fmtDateShort(p.cita_fecha) + ' (' + p.cita_estatus + ')') : 'Sin cita'}</div></div>
+        </div>
+        ${p.notas ? `<div class="role-notice" style="margin-top:12px;"><strong>Notas:</strong> ${esc(p.notas)}</div>` : ''}
+      </section>
+
+      <section class="detail-section">
+        <h3 class="detail-section-title">Registrar seguimiento</h3>
+        <form id="form-quick-seg" class="form-stack">
+          <div class="form-row">
+            <div class="field">
+              <label for="seg-tipo">Tipo de contacto</label>
+              <select id="seg-tipo">
+                ${S.TIPOS_SEGUIMIENTO.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field">
+              <label for="seg-etapa">Etapa después del contacto</label>
+              <select id="seg-etapa">${segStageOpts}</select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="seg-resumen">Qué pasó o qué acordaron</label>
+            <textarea id="seg-resumen" placeholder="Ej. Confirmó interés en planta baja; mandará foto de su INE mañana." required></textarea>
+          </div>
+          <div class="form-row">
+            <div class="field">
+              <label for="seg-prox">Próximo seguimiento</label>
+              <input type="date" id="seg-prox" value="${esc(p.proximo_contacto || '')}">
+            </div>
+            <div class="field">
+              <label for="seg-cita-fecha">Fecha y hora de cita (opcional)</label>
+              <input type="datetime-local" id="seg-cita-fecha" value="${esc(p.cita_fecha ? p.cita_fecha.replace(' ', 'T') : '')}">
+            </div>
+          </div>
+          <div style="display:flex; justify-content:flex-end;">
+            <button type="submit" class="btn btn-primary" id="btn-save-seg">Guardar seguimiento</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="detail-section">
+        <h3 class="detail-section-title">Bitácora (${segs.length})</h3>
+        ${segs.length ? `
+          <div class="timeline">
+            ${segs.map((s) => `
+              <div class="timeline-item">
+                <div class="timeline-head">
+                  <strong>${esc(s.tipo)} · ${esc(s.usuario_nombre)}</strong>
+                  <span>${esc(s.fecha_hora)}</span>
+                </div>
+                <div class="timeline-body">${esc(s.resumen)}</div>
+                ${s.etapa_anterior && s.etapa_nueva && s.etapa_anterior !== s.etapa_nueva
+                  ? `<div class="cell-secondary" style="margin-top:4px;">${esc(s.etapa_anterior)} → <strong>${esc(s.etapa_nueva)}</strong></div>` : ''}
+              </div>
+            `).join('')}
+          </div>
+        ` : `<p class="cell-secondary">Aún no hay seguimientos anotados en este prospecto.</p>`}
+      </section>
+    `;
+
+    // Cambio rápido de etapa con opción Deshacer
+    body.querySelectorAll('[data-stage-pick]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const nextStage = btn.getAttribute('data-stage-pick');
+        if (nextStage === p.etapa) return;
+        const prevStage = p.etapa;
+        try {
+          await S.saveProspecto({ id: p.id, etapa: nextStage }, `Cambio rápido de etapa a ${nextStage}`);
+          renderDrawerContent();
+          showToast(`Etapa cambiada a "${nextStage}".`, {
+            undoFn: async () => {
+              await S.saveProspecto({ id: p.id, etapa: prevStage }, `Revertido a ${prevStage}`);
+              renderDrawerContent();
+            }
+          });
+        } catch (err) {
+          showToast(err.message || 'No se pudo actualizar la etapa.', { isError: true });
+        }
+      });
+    });
+
+    body.querySelector('#btn-drawer-edit')?.addEventListener('click', () => openProspectModal(p));
+    body.querySelector('#btn-drawer-venta')?.addEventListener('click', () => {
+      const existingVenta = S.getState().data.ventas.find((v) => v.prospecto_id === p.id);
+      openVentaModal(existingVenta || null, p);
+    });
+
+    body.querySelector('#form-quick-seg')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = body.querySelector('#btn-save-seg');
+      const resumen = body.querySelector('#seg-resumen').value.trim();
+      if (!resumen) return;
+      const citaRaw = body.querySelector('#seg-cita-fecha').value;
+      btn.disabled = true;
+      btn.textContent = 'Guardando…';
+      try {
+        await S.addSeguimiento({
+          prospecto_id: p.id,
+          tipo: body.querySelector('#seg-tipo').value,
+          etapa_nueva: body.querySelector('#seg-etapa').value,
+          resumen,
+          proximo_contacto: body.querySelector('#seg-prox').value,
+          cita_fecha: citaRaw ? citaRaw.replace('T', ' ') : p.cita_fecha,
+          cita_estatus: citaRaw ? 'Agendada' : p.cita_estatus
+        });
+        showToast('Seguimiento guardado.');
+        renderDrawerContent();
+      } catch (err) {
+        showToast(err.message || 'Error al guardar seguimiento.', { isError: true });
+        btn.disabled = false;
+        btn.textContent = 'Guardar seguimiento';
+      }
+    });
+  }
+
+  // ---- Modales ----
+  function openModal(title, htmlContent) {
+    document.getElementById('modal-title').textContent = title;
+    document.getElementById('modal-body').innerHTML = htmlContent;
+    document.getElementById('modal-backdrop').hidden = false;
+    document.getElementById('modal').hidden = false;
+  }
+
+  function closeModal() {
+    document.getElementById('modal-backdrop').hidden = true;
+    document.getElementById('modal').hidden = true;
+  }
+
+  function openProspectModal(existing) {
+    const st = S.getState();
+    const draftKey = existing ? `edit_${existing.id}` : 'new_prospect';
+    const savedDraft = S.getDraft(draftKey);
+    const data = Object.assign({
+      desarrollo_id: (st.devFilter !== 'ALL' ? st.devFilter : st.data.desarrollos[0]?.id) || 'DES-01',
+      nombre: '',
+      telefono: '',
+      correo: '',
+      origen: 'Meta Ads WhatsApp',
+      etapa: 'Nuevo',
+      calificacion: 'Tibio',
+      coordinador_id: S.isCoord() ? st.currentUser.id : (S.isAsesor() ? (st.currentUser.coordinador_id || '') : ''),
+      asesor_id: S.isAsesor() ? st.currentUser.id : '',
+      prototipo_interes: '',
+      unidad_interes: '',
+      tipo_credito: 'Infonavit',
+      monto_credito: '',
+      empresa_trabajo: '',
+      nss_capturado: 'No',
+      proximo_contacto: S.nowDate(),
+      cita_fecha: '',
+      cita_estatus: 'Sin cita',
+      motivo_perdida: '',
+      notas: ''
+    }, existing || {}, savedDraft || {});
+
+    const devs = S.getVisibleDesarrollos();
+    const coords = st.data.equipo.filter((u) => u.rol === 'Coordinador' && String(u.activo).toLowerCase() !== 'no');
+    const asesores = st.data.equipo.filter((u) => u.rol === 'Asesor' && String(u.activo).toLowerCase() !== 'no');
+    const canCrit = S.canEditCriticalStage();
+    const selectedDev = getDev(data.desarrollo_id) || devs[0];
+    const protos = selectedDev && selectedDev.prototipos ? String(selectedDev.prototipos).split('|').map((s) => s.trim()).filter(Boolean) : [];
+
+    openModal(existing ? `Editar prospecto · ${existing.id}` : 'Nuevo prospecto', `
+      ${savedDraft ? `
+        <div class="draft-banner">
+          <span>Sigues donde te quedaste.</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-draft">Empezar de cero</button>
+        </div>
+      ` : ''}
+      <form id="form-prospect" class="form-stack" novalidate>
+        <div class="form-row">
+          <div class="field" id="f-nombre">
+            <label for="p-nombre">Nombre completo *</label>
+            <input type="text" id="p-nombre" name="nombre" value="${esc(data.nombre)}" required placeholder="Nombre y apellidos">
+            <span class="field-error" hidden>Escribe el nombre del prospecto.</span>
+          </div>
+          <div class="field" id="f-telefono">
+            <label for="p-telefono">Teléfono / WhatsApp *</label>
+            <input type="tel" id="p-telefono" name="telefono" inputmode="tel" value="${esc(data.telefono)}" required placeholder="10 dígitos">
+            <span class="field-error" hidden>Escribe un teléfono de contacto.</span>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="field">
+            <label for="p-dev">Desarrollo</label>
+            <select id="p-dev" name="desarrollo_id">
+              ${devs.map((d) => `<option value="${esc(d.id)}"${d.id === data.desarrollo_id ? ' selected' : ''}>${esc(d.nombre)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="p-origen">Origen del prospecto</label>
+            <select id="p-origen" name="origen">
+              ${S.ORIGENES.map((o) => `<option value="${esc(o)}"${o === data.origen ? ' selected' : ''}>${esc(o)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="field">
+            <label for="p-etapa">Etapa</label>
+            <select id="p-etapa" name="etapa">
+              ${S.ETAPAS.map((et) => {
+                const locked = !canCrit && S.ETAPAS_CRITICAS.includes(et) && et !== (existing?.etapa || 'Nuevo');
+                return `<option value="${esc(et)}"${et === data.etapa ? ' selected' : ''}${locked ? ' disabled' : ''}>${esc(et)}${locked ? ' (solo Coord./Dir.)' : ''}</option>`;
+              }).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="p-calif">Nivel de interés</label>
+            <select id="p-calif" name="calificacion">
+              ${S.CALIFICACIONES.map((c) => `<option value="${esc(c)}"${c === data.calificacion ? ' selected' : ''}>${esc(c)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+
+        ${!S.isAsesor() ? `
+          <div class="form-row">
+            <div class="field">
+              <label for="p-coord">Coordinador</label>
+              <select id="p-coord" name="coordinador_id">
+                <option value="">Sin asignar (por turno)</option>
+                ${coords.map((c) => `<option value="${esc(c.id)}"${c.id === data.coordinador_id ? ' selected' : ''}>${esc(c.nombre)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field">
+              <label for="p-asesor">Asesor asignado (opcional)</label>
+              <select id="p-asesor" name="asesor_id">
+                <option value="">Ninguno / Atiende coordinador</option>
+                ${asesores.map((a) => `<option value="${esc(a.id)}"${a.id === data.asesor_id ? ' selected' : ''}>${esc(a.nombre)}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+        ` : ''}
+
+        <div class="form-row">
+          <div class="field">
+            <label for="p-credito">Tipo de crédito</label>
+            <select id="p-credito" name="tipo_credito">
+              ${S.TIPOS_CREDITO.map((t) => `<option value="${esc(t)}"${t === data.tipo_credito ? ' selected' : ''}>${esc(t)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="p-monto">Monto aproximado de crédito (MXN)</label>
+            <input type="text" inputmode="decimal" id="p-monto" name="monto_credito" value="${esc(data.monto_credito)}" placeholder="Ej. 730000">
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="field">
+            <label for="p-proto">Prototipo de interés</label>
+            <input type="text" id="p-proto" name="prototipo_interes" list="lista-protos" value="${esc(data.prototipo_interes)}" placeholder="Ej. 47 m² o 54 m²">
+            <datalist id="lista-protos">
+              ${protos.map((pr) => `<option value="${esc(pr)}">`).join('')}
+            </datalist>
+          </div>
+          <div class="field">
+            <label for="p-unidad">Unidad / Ubicación deseada</label>
+            <input type="text" id="p-unidad" name="unidad_interes" value="${esc(data.unidad_interes)}" placeholder="Ej. Planta baja, Edif. B-101">
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="field">
+            <label for="p-empresa">Empresa donde labora</label>
+            <input type="text" id="p-empresa" name="empresa_trabajo" value="${esc(data.empresa_trabajo)}" placeholder="Opcional">
+          </div>
+          <div class="field">
+            <label for="p-nss">¿Tiene NSS / precalificación?</label>
+            <select id="p-nss" name="nss_capturado">
+              <option value="No"${data.nss_capturado !== 'Sí' ? ' selected' : ''}>No</option>
+              <option value="Sí"${data.nss_capturado === 'Sí' ? ' selected' : ''}>Sí</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="field">
+            <label for="p-prox">Próximo seguimiento</label>
+            <input type="date" id="p-prox" name="proximo_contacto" value="${esc(data.proximo_contacto)}">
+          </div>
+          <div class="field">
+            <label for="p-motivo">Motivo si se marca perdido</label>
+            <select id="p-motivo" name="motivo_perdida">
+              <option value="">Ninguno</option>
+              ${S.MOTIVOS_PERDIDA.map((m) => `<option value="${esc(m)}"${m === data.motivo_perdida ? ' selected' : ''}>${esc(m)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="p-notas">Notas generales</label>
+          <textarea id="p-notas" name="notas" placeholder="Horario de turno, dudas clave, comentarios…">${esc(data.notas)}</textarea>
+        </div>
+
+        <div class="form-actions">
+          <button type="button" class="btn btn-secondary" id="btn-cancel-modal">Cancelar</button>
+          <button type="submit" class="btn btn-primary" id="btn-submit-prospect">${existing ? 'Guardar cambios' : 'Guardar prospecto'}</button>
+        </div>
+      </form>
+    `);
+
+    const form = document.getElementById('form-prospect');
+    const collect = () => {
+      const fd = new FormData(form);
+      const obj = {};
+      fd.forEach((v, k) => { obj[k] = String(v).trim(); });
+      if (existing) obj.id = existing.id;
+      return obj;
+    };
+
+    form.addEventListener('input', () => S.setDraft(draftKey, collect()));
+    form.addEventListener('change', () => S.setDraft(draftKey, collect()));
+
+    document.getElementById('btn-clear-draft')?.addEventListener('click', () => {
+      S.clearDraft(draftKey);
+      openProspectModal(existing);
+    });
+    document.getElementById('btn-cancel-modal')?.addEventListener('click', closeModal);
+
+    // Validación al salir del campo
+    const validateField = (inputId, wrapId) => {
+      const inp = document.getElementById(inputId);
+      const wrap = document.getElementById(wrapId);
+      const err = wrap.querySelector('.field-error');
+      const ok = inp.value.trim().length > 0;
+      wrap.classList.toggle('has-error', !ok);
+      err.hidden = ok;
+      return ok;
+    };
+    document.getElementById('p-nombre').addEventListener('blur', () => validateField('p-nombre', 'f-nombre'));
+    document.getElementById('p-telefono').addEventListener('blur', () => validateField('p-telefono', 'f-telefono'));
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const ok1 = validateField('p-nombre', 'f-nombre');
+      const ok2 = validateField('p-telefono', 'f-telefono');
+      if (!ok1 || !ok2) return;
+
+      const btn = document.getElementById('btn-submit-prospect');
+      btn.disabled = true;
+      btn.textContent = 'Guardando…';
+      try {
+        const saved = await S.saveProspecto(collect());
+        S.clearDraft(draftKey);
+        closeModal();
+        showToast(existing ? 'Cambios guardados.' : `Prospecto ${saved.nombre} creado.`);
+        if (ui.drawerProspectId === saved.id) renderDrawerContent();
+      } catch (err) {
+        showToast(err.message || 'No se pudo guardar.', { isError: true });
+        btn.disabled = false;
+        btn.textContent = existing ? 'Guardar cambios' : 'Guardar prospecto';
+      }
+    });
+  }
+
+  function openVentaModal(existing, fromProspect) {
+    const st = S.getState();
+    const devs = S.getVisibleDesarrollos();
+    const coords = st.data.equipo.filter((u) => u.rol === 'Coordinador' && String(u.activo).toLowerCase() !== 'no');
+    const data = Object.assign({
+      prospecto_id: fromProspect?.id || '',
+      desarrollo_id: fromProspect?.desarrollo_id || (st.devFilter !== 'ALL' ? st.devFilter : devs[0]?.id) || 'DES-01',
+      cliente: fromProspect?.nombre || '',
+      telefono: fromProspect?.telefono || '',
+      origen: fromProspect?.origen || 'Meta Ads WhatsApp',
+      coordinador_id: fromProspect?.coordinador_id || (S.isCoord() ? st.currentUser.id : ''),
+      asesor_id: fromProspect?.asesor_id || '',
+      prototipo: fromProspect?.prototipo_interes || '',
+      unidad: fromProspect?.unidad_interes || '',
+      tipo_credito: fromProspect?.tipo_credito || 'Infonavit',
+      precio_venta: '730000',
+      monto_apartado: '5000',
+      fecha_apartado: S.nowDate(),
+      fecha_firma_contrato: '',
+      fecha_escritura: '',
+      estatus_venta: 'Apartado',
+      notas: ''
+    }, existing || {});
+
+    openModal(existing ? `Editar venta · ${existing.id}` : 'Registrar apartado / venta', `
+      <form id="form-venta" class="form-stack">
+        <div class="form-row">
+          <div class="field">
+            <label for="v-cliente">Nombre del cliente *</label>
+            <input type="text" id="v-cliente" name="cliente" value="${esc(data.cliente)}" required>
+          </div>
+          <div class="field">
+            <label for="v-tel">Teléfono</label>
+            <input type="tel" id="v-tel" name="telefono" inputmode="tel" value="${esc(data.telefono)}">
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="field">
+            <label for="v-dev">Desarrollo</label>
+            <select id="v-dev" name="desarrollo_id">
+              ${devs.map((d) => `<option value="${esc(d.id)}"${d.id === data.desarrollo_id ? ' selected' : ''}>${esc(d.nombre)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="v-estatus">Estatus de la venta</label>
+            <select id="v-estatus" name="estatus_venta">
+              ${S.ESTATUS_VENTA.map((s) => `<option value="${esc(s)}"${s === data.estatus_venta ? ' selected' : ''}>${esc(s)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="field">
+            <label for="v-proto">Prototipo</label>
+            <input type="text" id="v-proto" name="prototipo" value="${esc(data.prototipo)}" placeholder="Ej. 54 m² (2 Recámaras)">
+          </div>
+          <div class="field">
+            <label for="v-unidad">Unidad / Departamento</label>
+            <input type="text" id="v-unidad" name="unidad" value="${esc(data.unidad)}" placeholder="Ej. Edif. B - Depto 101">
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="field">
+            <label for="v-precio">Precio de venta (MXN)</label>
+            <input type="text" inputmode="decimal" id="v-precio" name="precio_venta" value="${esc(data.precio_venta)}">
+          </div>
+          <div class="field">
+            <label for="v-apart">Monto de apartado (MXN)</label>
+            <input type="text" inputmode="decimal" id="v-apart" name="monto_apartado" value="${esc(data.monto_apartado)}">
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="field">
+            <label for="v-credito">Tipo de crédito</label>
+            <select id="v-credito" name="tipo_credito">
+              ${S.TIPOS_CREDITO.map((t) => `<option value="${esc(t)}"${t === data.tipo_credito ? ' selected' : ''}>${esc(t)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="v-coord">Coordinador</label>
+            <select id="v-coord" name="coordinador_id">
+              <option value="">Sin especificar</option>
+              ${coords.map((c) => `<option value="${esc(c.id)}"${c.id === data.coordinador_id ? ' selected' : ''}>${esc(c.nombre)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="field">
+            <label for="v-f-apart">Fecha de apartado</label>
+            <input type="date" id="v-f-apart" name="fecha_apartado" value="${esc(data.fecha_apartado)}">
+          </div>
+          <div class="field">
+            <label for="v-f-esc">Fecha de escrituración</label>
+            <input type="date" id="v-f-esc" name="fecha_escritura" value="${esc(data.fecha_escritura)}">
+          </div>
+        </div>
+        <div class="field">
+          <label for="v-notas">Notas de cierre / expediente</label>
+          <textarea id="v-notas" name="notas">${esc(data.notas)}</textarea>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-secondary" id="btn-cancel-modal">Cancelar</button>
+          <button type="submit" class="btn btn-primary" id="btn-save-venta">${existing ? 'Guardar cambios' : 'Registrar venta'}</button>
+        </div>
+      </form>
+    `);
+
+    document.getElementById('btn-cancel-modal')?.addEventListener('click', closeModal);
+    document.getElementById('form-venta').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('btn-save-venta');
+      btn.disabled = true;
+      btn.textContent = 'Guardando…';
+      const fd = new FormData(e.target);
+      const payload = {
+        prospecto_id: data.prospecto_id,
+        origen: data.origen,
+        asesor_id: data.asesor_id
+      };
+      fd.forEach((v, k) => { payload[k] = String(v).trim(); });
+      if (existing) payload.id = existing.id;
+      try {
+        await S.saveVenta(payload);
+        closeModal();
+        showToast(existing ? 'Venta actualizada.' : 'Apartado / venta registrado.');
+        if (ui.drawerProspectId) renderDrawerContent();
+      } catch (err) {
+        showToast(err.message || 'No se pudo guardar la venta.', { isError: true });
+        btn.disabled = false;
+        btn.textContent = existing ? 'Guardar cambios' : 'Registrar venta';
+      }
+    });
+  }
+
+  function openDevModal(existing) {
+    const d = Object.assign({
+      nombre: '', ubicacion: '', tipo: 'Departamentos',
+      precio_desde: '730000', prototipos: '', color_acento: '#B68E50', estatus: 'Activo', notas: ''
+    }, existing || {});
+
+    openModal(existing ? `Editar desarrollo · ${existing.nombre}` : 'Agregar desarrollo', `
+      <form id="form-dev" class="form-stack">
+        <div class="form-row">
+          <div class="field">
+            <label for="d-nombre">Nombre del desarrollo *</label>
+            <input type="text" id="d-nombre" name="nombre" value="${esc(d.nombre)}" required placeholder="Ej. Residencial del Parque">
+          </div>
+          <div class="field">
+            <label for="d-tipo">Tipo de inmueble</label>
+            <select id="d-tipo" name="tipo">
+              ${['Departamentos', 'Casas', 'Terrenos', 'Mixto'].map((t) => `<option value="${t}"${t === d.tipo ? ' selected' : ''}>${t}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="d-ubic">Ubicación</label>
+          <input type="text" id="d-ubic" name="ubicacion" value="${esc(d.ubicacion)}" placeholder="Dirección, municipio y estado">
+        </div>
+        <div class="form-row">
+          <div class="field">
+            <label for="d-precio">Precio desde (MXN)</label>
+            <input type="text" inputmode="decimal" id="d-precio" name="precio_desde" value="${esc(d.precio_desde)}">
+          </div>
+          <div class="field">
+            <label for="d-estatus">Estatus</label>
+            <select id="d-estatus" name="estatus">
+              ${['Activo', 'Preventa', 'Próximamente', 'Cerrado'].map((s) => `<option value="${s}"${s === d.estatus ? ' selected' : ''}>${s}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="field">
+            <label for="d-protos">Prototipos (separados con |)</label>
+            <input type="text" id="d-protos" name="prototipos" value="${esc(d.prototipos)}" placeholder="47 m²|54 m²">
+          </div>
+          <div class="field">
+            <label for="d-color">Color identificador</label>
+            <input type="color" id="d-color" name="color_acento" value="${esc(d.color_acento || '#B68E50')}" style="padding:4px;">
+          </div>
+        </div>
+        <div class="field">
+          <label for="d-notas">Notas del desarrollo</label>
+          <textarea id="d-notas" name="notas">${esc(d.notas)}</textarea>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-secondary" id="btn-cancel-modal">Cancelar</button>
+          <button type="submit" class="btn btn-primary" id="btn-save-dev">${existing ? 'Guardar cambios' : 'Crear desarrollo'}</button>
+        </div>
+      </form>
+    `);
+
+    document.getElementById('btn-cancel-modal')?.addEventListener('click', closeModal);
+    document.getElementById('form-dev').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const payload = {};
+      fd.forEach((v, k) => { payload[k] = String(v).trim(); });
+      if (existing) payload.id = existing.id;
+      try {
+        await S.saveDesarrollo(payload);
+        closeModal();
+        showToast(existing ? 'Desarrollo actualizado.' : 'Nuevo desarrollo agregado.');
+      } catch (err) {
+        showToast(err.message || 'No se pudo guardar.', { isError: true });
+      }
+    });
+  }
+
+  function openUserModal(existing) {
+    const st = S.getState();
+    const u = Object.assign({
+      nombre: '', rol: 'Asesor', coordinador_id: '', telefono: '', correo: '',
+      desarrollos: 'DES-01', activo: 'Sí', pin_acceso: '', notas: ''
+    }, existing || {});
+    const coords = st.data.equipo.filter((c) => c.rol === 'Coordinador');
+
+    openModal(existing ? `Editar miembro · ${existing.nombre}` : 'Agregar miembro al equipo', `
+      <form id="form-user" class="form-stack">
+        <div class="form-row">
+          <div class="field">
+            <label for="u-nombre">Nombre completo *</label>
+            <input type="text" id="u-nombre" name="nombre" value="${esc(u.nombre)}" required>
+          </div>
+          <div class="field">
+            <label for="u-rol">Rol de acceso</label>
+            <select id="u-rol" name="rol">
+              ${['Dirección / Admin', 'Coordinador', 'Asesor'].map((r) => `<option value="${r}"${r === u.rol ? ' selected' : ''}>${r}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="field">
+            <label for="u-coord">Coordinador (si es Asesor)</label>
+            <select id="u-coord" name="coordinador_id">
+              <option value="">Ninguno</option>
+              ${coords.map((c) => `<option value="${esc(c.id)}"${c.id === u.coordinador_id ? ' selected' : ''}>${esc(c.nombre)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="u-devs">Desarrollos (IDs o "Todos")</label>
+            <input type="text" id="u-devs" name="desarrollos" value="${esc(u.desarrollos)}" placeholder="Todos o DES-01">
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="field">
+            <label for="u-tel">Teléfono</label>
+            <input type="tel" id="u-tel" name="telefono" inputmode="tel" value="${esc(u.telefono)}">
+          </div>
+          <div class="field">
+            <label for="u-pin">PIN de acceso (4 dígitos)</label>
+            <input type="text" inputmode="numeric" id="u-pin" name="pin_acceso" value="${esc(u.pin_acceso || '')}" placeholder="Ej. 2004">
+          </div>
+        </div>
+        <div class="field">
+          <label for="u-activo">Estatus</label>
+          <select id="u-activo" name="activo">
+            <option value="Sí"${String(u.activo).toLowerCase() !== 'no' ? ' selected' : ''}>Activo</option>
+            <option value="No"${String(u.activo).toLowerCase() === 'no' ? ' selected' : ''}>Inactivo</option>
+          </select>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-secondary" id="btn-cancel-modal">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar miembro</button>
+        </div>
+      </form>
+    `);
+
+    document.getElementById('btn-cancel-modal')?.addEventListener('click', closeModal);
+    document.getElementById('form-user').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const payload = {};
+      fd.forEach((v, k) => { payload[k] = String(v).trim(); });
+      if (existing) payload.id = existing.id;
+      try {
+        await S.saveUsuario(payload);
+        closeModal();
+        showToast(existing ? 'Miembro actualizado.' : 'Miembro agregado al equipo.');
+      } catch (err) {
+        showToast(err.message || 'No se pudo guardar.', { isError: true });
+      }
+    });
+  }
+
+  function openProfileModal() {
+    const st = S.getState();
+    if (st.mode === 'demo') {
+      const items = st.data.equipo.map((u) => {
+        const active = st.currentUser && st.currentUser.id === u.id;
+        return `
+          <button type="button" class="agenda-item" style="width:100%; text-align:left; cursor:pointer; ${active ? 'border-color:var(--accion); background:var(--superficie-sutil);' : ''}" data-pick-demo-user="${esc(u.id)}">
+            <div>
+              <div class="cell-primary">${esc(u.nombre)} ${active ? '(Activo)' : ''}</div>
+              <div class="cell-secondary">${esc(u.rol)} · ${esc(u.notas || '')}</div>
+            </div>
+            <span class="badge ${u.rol.includes('Admin') ? 'badge-info' : (u.rol === 'Coordinador' ? 'badge-accent' : 'badge-neutral')}">${esc(u.rol)}</span>
+          </button>
+        `;
+      }).join('');
+
+      openModal('Cambiar perfil (Modo demostración)', `
+        <p class="page-subtitle" style="margin-bottom:16px;">Elige un perfil para comprobar qué ve y qué puede editar cada rol:</p>
+        <div class="agenda-list">${items}</div>
+      `);
+
+      document.querySelectorAll('[data-pick-demo-user]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          S.setDemoUser(btn.getAttribute('data-pick-demo-user'));
+          closeModal();
+          showToast(`Viendo CRM como ${S.getState().currentUser.nombre} (${S.getState().currentUser.rol}).`);
+        });
+      });
+    } else {
+      openModal('Cambiar usuario con PIN', `
+        <form id="form-switch-pin" class="form-stack">
+          <div class="field">
+            <label for="switch-pin-input">Ingresa tu PIN personal</label>
+            <input type="password" inputmode="numeric" id="switch-pin-input" required placeholder="4 dígitos">
+            <span class="field-help">El CRM cargará automáticamente los permisos de tu rol.</span>
+          </div>
+          <div class="form-actions">
+            <button type="button" class="btn btn-secondary" id="btn-cancel-modal">Cancelar</button>
+            <button type="submit" class="btn btn-primary">Ingresar</button>
+          </div>
+        </form>
+      `);
+      document.getElementById('btn-cancel-modal')?.addEventListener('click', closeModal);
+      document.getElementById('form-switch-pin').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const pin = document.getElementById('switch-pin-input').value.trim();
+        try {
+          await S.connectSheets(st.sheetsUrl, pin);
+          closeModal();
+          showToast(`Bienvenido, ${S.getState().currentUser.nombre}.`);
+        } catch (err) {
+          showToast(err.message || 'PIN incorrecto.', { isError: true });
+        }
+      });
+    }
+  }
+
+  // ---- Acciones globales ----
+  async function handleRepartirTurno() {
+    try {
+      const n = await S.repartirPorTurno();
+      if (n === 0) showToast('Todos los prospectos ya tienen coordinador.');
+      else showToast(`Se repartieron ${n} prospecto${n === 1 ? '' : 's'} por turno entre coordinadores.`);
+    } catch (err) {
+      showToast(err.message || 'No se pudo repartir.', { isError: true });
+    }
+  }
+
+  function exportCSV(filename, rows) {
+    if (!rows || !rows.length) {
+      showToast('No hay registros para exportar.');
+      return;
+    }
+    const headers = Object.keys(rows[0]);
+    const csvLines = [headers.join(',')];
+    rows.forEach((r) => {
+      const line = headers.map((h) => `"${String(r[h] == null ? '' : r[h]).replace(/"/g, '""')}"`).join(',');
+      csvLines.push(line);
+    });
+    const blob = new Blob(['\uFEFF' + csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(`Archivo ${filename} descargado.`);
+  }
+
+  function navigate(view) {
+    ui.view = view;
+    renderChrome();
+    renderActiveView();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+
+  function renderActiveView() {
+    const root = document.getElementById('contenido-principal');
+    if (!root) return;
+    if (ui.view === 'resumen') renderResumen(root);
+    else if (ui.view === 'prospectos') renderProspectos(root);
+    else if (ui.view === 'agenda') renderAgenda(root);
+    else if (ui.view === 'ventas') renderVentas(root);
+    else if (ui.view === 'ajustes') renderAjustes(root);
+  }
+
+  // ---- Arranque ----
+  async function boot() {
+    S.initTheme();
+
+    // Navegación
+    document.querySelectorAll('[data-view]').forEach((btn) => {
+      btn.addEventListener('click', () => navigate(btn.getAttribute('data-view')));
+    });
+
+    document.getElementById('select-desarrollo-global').addEventListener('change', (e) => {
+      S.setDevFilter(e.target.value);
+    });
+    document.getElementById('btn-nuevo-prospecto').addEventListener('click', () => openProspectModal(null));
+    document.getElementById('btn-cambiar-perfil').addEventListener('click', openProfileModal);
+    document.getElementById('btn-mobile-profile').addEventListener('click', openProfileModal);
+    document.getElementById('btn-theme-toggle').addEventListener('click', () => {
+      S.toggleTheme();
+      renderChrome();
+    });
+    document.getElementById('btn-sync-now').addEventListener('click', async () => {
+      const ok = await S.syncFromSheets();
+      if (ok) showToast('Datos actualizados desde Google Sheets.');
+    });
+    document.getElementById('global-alert-close').addEventListener('click', () => {
+      document.getElementById('global-alert').hidden = true;
+    });
+
+    document.getElementById('drawer-close').addEventListener('click', closeDrawer);
+    document.getElementById('drawer-backdrop').addEventListener('click', closeDrawer);
+    document.getElementById('modal-close').addEventListener('click', closeModal);
+    document.getElementById('modal-backdrop').addEventListener('click', closeModal);
+
+    // Tecla Escape cierra modal o drawer
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (!document.getElementById('modal').hidden) closeModal();
+        else if (!document.getElementById('drawer').hidden) closeDrawer();
+      }
+    });
+
+    S.subscribe(() => {
+      renderChrome();
+      renderActiveView();
+      if (ui.drawerProspectId) renderDrawerContent();
+    });
+
+    await S.init();
+  }
+
+  document.addEventListener('DOMContentLoaded', boot);
+})();

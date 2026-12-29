@@ -1,11 +1,11 @@
-const CACHE = 'crm-esphabit-v5';
+const CACHE = 'crm-esphabit-v6';
 const ASSETS = [
   './',
   './index.html',
-  './css/styles.css?v=4',
-  './js/demo-data.js?v=4',
-  './js/store.js?v=4',
-  './js/app.js?v=4',
+  './css/styles.css?v=5',
+  './js/demo-data.js?v=5',
+  './js/store.js?v=5',
+  './js/app.js?v=5',
   './assets/logo-esphabit.png',
   './assets/icon-192.png',
   './manifest.webmanifest'

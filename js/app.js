@@ -109,6 +109,7 @@
 
   function getDev(id) { return S.getState().data.desarrollos.find((d) => d.id === id) || null; }
   function getUser(id) { return S.getState().data.equipo.find((u) => u.id === id) || null; }
+  const getCoordDe = (rec) => getUser(S.coordIdDe(rec));
   function isOverdue(d) { return !!d && String(d).slice(0, 10) < S.nowDate(); }
   function isToday(d) { return !!d && String(d).slice(0, 10) === S.nowDate(); }
 
@@ -166,7 +167,7 @@
   const roleBadge = (u) => badge(S.isAdmin(u) ? 'badge-info' : (S.isCoord(u) ? 'badge-accent' : 'badge-neutral'), u.rol);
   const apoyoBadge = (p) => (p.apoyo_solicitado ? badge('badge-accent', `Apoyo: ${p.apoyo_solicitado}`) : '');
   const interesText = (p) => { const n = normalizeInterestValue(p.calificacion); return n ? `Interés ${n.toLowerCase()}` : 'Interés sin definir'; };
-  const respName = (p) => (getUser(p.asesor_id) || getUser(p.coordinador_id))?.nombre || 'Sin asignar';
+  const respName = (p) => (getUser(p.asesor_id) || getCoordDe(p))?.nombre || 'Sin asignar';
   const creditoText = (p) => esc(p.tipo_credito || 'Crédito por definir') + (p.monto_credito ? ' · ' + fmtMoney(p.monto_credito) : '');
 
   function proximoHtml(p) {
@@ -360,6 +361,7 @@
     if (ui.lastUserId !== u.id) {
       ui.lastUserId = u.id;
       ui.filters = newFilters();
+      ui.segDrafts = {};
       if (S.isAsesor(u)) {
         ui.view = 'agenda'; // Asesor aterriza directo en su agenda funcional ("Mi día")
         ui.ajustesTab = 'conexion';
@@ -475,12 +477,21 @@
   }
 
   // ---- Vista 1A: Dirección / Gerente (Desempeño global + Clientes en cierre + Ventas) ----
+  function bindVerAsesor(root) {
+    root.querySelectorAll('[data-ver-asesor]').forEach((b) => {
+      b.addEventListener('click', () => {
+        ui.filters = newFilters({ resp: b.getAttribute('data-ver-asesor') });
+        navigate('prospectos');
+      });
+    });
+  }
+
   function renderResumenGerente(root) {
     const st = S.getState();
     const pros = S.getVisibleProspectos();
     const total = pros.length;
     const activos = pros.filter(isActivo);
-    const sinAsignar = pros.filter((p) => !p.coordinador_id && p.etapa !== 'Perdido / Descartado');
+    const sinAsignar = pros.filter((p) => !S.coordIdDe(p) && p.etapa !== 'Perdido / Descartado');
     const enCierre = pros.filter((p) => ETAPAS_CIERRE.includes(p.etapa));
     const apoyos = activos.filter((p) => p.apoyo_solicitado);
     const vencidos = activos.filter(isVencido);
@@ -508,11 +519,56 @@
         </div>`;
     }
 
+    const asesores = st.data.equipo.filter((u) => S.isAsesor(u) && isMiembroActivo(u));
+    const sinEquipo = asesores.filter((u) => !getUser(u.coordinador_id));
+    if (sinEquipo.length > 0) {
+      alertsHtml += `
+        <div class="action-banner">
+          <div class="action-banner-text"><strong>${plural(sinEquipo.length, 'asesor', 'asesores')} sin coordinador:</strong> ${esc(sinEquipo.map((u) => u.nombre).join(', '))}. Ningún coordinador los ve en su equipo.</div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-dash-equipo">Asignar en Equipo</button>
+        </div>`;
+    }
+
+    // Desempeño por asesor
+    const porAsesor = asesores.map((u) => {
+      const list = pros.filter((p) => p.asesor_id === u.id);
+      const act = list.filter(isActivo);
+      const vList = vigentes.filter((v) => v.asesor_id === u.id);
+      return {
+        id: u.id, nombre: u.nombre, coord: getUser(u.coordinador_id)?.nombre || 'Sin coordinador',
+        leads: list.length, activos: act.length, vencidos: act.filter(isVencido).length,
+        ventas: vList.length, monto: vList.length ? fmtMoney(sumPrecio(vList)) : '$0'
+      };
+    });
+    const venc = (n) => `<span class="${n ? 'text-danger' : ''}">${n}</span>`;
+    const asesorRows = porAsesor.map((x) => `
+      <tr>
+        <td><button type="button" class="link-name" data-ver-asesor="${esc(x.id)}">${esc(x.nombre)}</button><div class="cell-secondary">${esc(x.coord)}</div></td>
+        <td class="num">${x.leads}</td>
+        <td class="num">${x.activos}</td>
+        <td class="num">${venc(x.vencidos)}</td>
+        <td class="num">${x.ventas}</td>
+        <td class="num"><strong>${x.monto}</strong></td>
+      </tr>`).join('');
+    const asesorCards = porAsesor.map((x) => `
+      <article class="item-card">
+        <div class="item-card-top">
+          <div><button type="button" class="link-name" data-ver-asesor="${esc(x.id)}">${esc(x.nombre)}</button><div class="cell-secondary">${esc(x.coord)}</div></div>
+          <strong class="tabular">${x.monto}</strong>
+        </div>
+        <div class="stat-row stat-row-4">
+          <div><div class="stat-num">${x.leads}</div><div class="stat-lbl">Leads</div></div>
+          <div><div class="stat-num">${x.activos}</div><div class="stat-lbl">Activos</div></div>
+          <div><div class="stat-num">${venc(x.vencidos)}</div><div class="stat-lbl">Vencidos</div></div>
+          <div><div class="stat-num">${x.ventas}</div><div class="stat-lbl">Ventas</div></div>
+        </div>
+      </article>`).join('');
+
     // Desempeño por coordinador
     const coords = st.data.equipo.filter((u) => S.isCoord(u) && isMiembroActivo(u)).map((c) => {
       const misIds = st.data.equipo.filter((a) => a.coordinador_id === c.id && isMiembroActivo(a)).map((a) => a.id);
-      const list = pros.filter((p) => p.coordinador_id === c.id || misIds.includes(p.asesor_id));
-      const vList = vigentes.filter((v) => v.coordinador_id === c.id || misIds.includes(v.asesor_id));
+      const list = pros.filter((p) => S.coordIdDe(p) === c.id);
+      const vList = vigentes.filter((v) => S.coordIdDe(v) === c.id);
       const escri = vList.filter((v) => v.estatus_venta === 'Escriturado').length;
       return {
         nombre: c.nombre,
@@ -551,7 +607,7 @@
       </article>`).join('');
 
     const cierreRows = enCierre.map((p) => {
-      const coord = getUser(p.coordinador_id);
+      const coord = getCoordDe(p);
       const asesor = getUser(p.asesor_id);
       return `
         <tr class="is-clickable" data-open-prospect="${esc(p.id)}" tabindex="0">
@@ -609,6 +665,25 @@
       <section class="card section-gap">
         <div class="card-header">
           <div>
+            <h2 class="card-title">Desempeño por asesor</h2>
+            <p class="card-subtitle">Toca un nombre para ver su cartera</p>
+          </div>
+          <span class="count-pill">${porAsesor.length}</span>
+        </div>
+        ${porAsesor.length ? `
+          <div class="table-scroll only-wide">
+            <table class="data-table">
+              <thead><tr><th>Asesor</th><th class="num">Leads</th><th class="num">Activos</th><th class="num">Vencidos</th><th class="num">Ventas</th><th class="num">Monto vendido</th></tr></thead>
+              <tbody>${asesorRows}</tbody>
+            </table>
+          </div>
+          <div class="item-list is-flat only-narrow">${asesorCards}</div>
+        ` : '<p class="cell-secondary">Aún no hay asesores. Agrégalos en Ajustes → Equipo.</p>'}
+      </section>
+
+      <section class="card section-gap">
+        <div class="card-header">
+          <div>
             <h2 class="card-title">Clientes en cierre</h2>
             <p class="card-subtitle">Precalificados, en expediente y apartados</p>
           </div>
@@ -639,6 +714,8 @@
 
     root.querySelector('#btn-dir-ventas')?.addEventListener('click', () => navigate('ventas'));
     root.querySelector('#btn-dash-repartir')?.addEventListener('click', handleRepartirTurno);
+    bindVerAsesor(root);
+    root.querySelector('#btn-dash-equipo')?.addEventListener('click', () => { ui.ajustesTab = 'equipo'; navigate('ajustes'); });
     root.querySelector('#btn-dash-apoyos')?.addEventListener('click', () => {
       ui.filters = newFilters({ soloApoyo: true });
       navigate('prospectos');
@@ -684,7 +761,8 @@
             <div><div class="cell-primary">${esc(a.nombre)}</div><div class="cell-secondary">${esc(a.telefono || 'Sin teléfono')}</div></div>
             ${aApoyos ? badge('badge-accent', plural(aApoyos, 'apoyo', 'apoyos')) : ''}
           </div>
-          <div class="stat-row">
+          <div class="stat-row stat-row-4">
+            <div><div class="stat-num">${aPros.length}</div><div class="stat-lbl">Leads</div></div>
             <div><div class="stat-num">${aActivos.length}</div><div class="stat-lbl">Activos</div></div>
             <div><div class="stat-num${aVenc ? ' text-danger' : ''}">${aVenc}</div><div class="stat-lbl">Vencidos</div></div>
             <div><div class="stat-num">${aCierre}</div><div class="stat-lbl">Ventas</div></div>
@@ -734,12 +812,7 @@
     `;
 
     root.querySelector('#btn-coord-cartera')?.addEventListener('click', () => { ui.filters = newFilters(); navigate('prospectos'); });
-    root.querySelectorAll('[data-ver-asesor]').forEach((b) => {
-      b.addEventListener('click', () => {
-        ui.filters = newFilters({ resp: b.getAttribute('data-ver-asesor') });
-        navigate('prospectos');
-      });
-    });
+    bindVerAsesor(root);
     root.querySelectorAll('[data-atender-apoyo]').forEach((b) => {
       b.addEventListener('click', () => openAtenderApoyoModal(b.getAttribute('data-atender-apoyo')));
     });
@@ -766,8 +839,8 @@
       if (f.soloApoyo && !(p.apoyo_solicitado && isActivo(p))) return false;
       if (f.resp !== 'ALL') {
         if (f.resp === 'UNASSIGNED') {
-          if (p.coordinador_id) return false;
-        } else if (p.coordinador_id !== f.resp && p.asesor_id !== f.resp) {
+          if (S.coordIdDe(p)) return false;
+        } else if (S.coordIdDe(p) !== f.resp && p.asesor_id !== f.resp) {
           return false;
         }
       }
@@ -790,7 +863,7 @@
     const f = ui.filters;
     const list = getFilteredProspectos();
     const allVis = S.getVisibleProspectos();
-    const sinAsignarCount = allVis.filter((p) => !p.coordinador_id && p.etapa !== 'Perdido / Descartado').length;
+    const sinAsignarCount = allVis.filter((p) => !S.coordIdDe(p) && p.etapa !== 'Perdido / Descartado').length;
     const apoyosCount = allVis.filter((p) => p.apoyo_solicitado && isActivo(p)).length;
     const showDevCol = st.devFilter === 'ALL' && S.getVisibleDesarrollos().length > 1;
     const etapas = S.getCatalogo('etapas');
@@ -799,7 +872,7 @@
     // En filtro responsable: Admin ve todo el equipo; Coordinador ve a sí mismo + sus asesores
     let teamList = [];
     if (S.isAdmin()) {
-      teamList = st.data.equipo.filter((u) => ['Coordinador', 'Asesor'].includes(u.rol) && isMiembroActivo(u));
+      teamList = st.data.equipo.filter((u) => !S.isAdmin(u) && isMiembroActivo(u));
     } else if (S.isCoord()) {
       teamList = [st.currentUser].concat(S.getMyAsesores());
     }
@@ -838,7 +911,7 @@
     } else {
       const rowsHtml = list.map((p) => {
         const dev = getDev(p.desarrollo_id);
-        const coord = getUser(p.coordinador_id);
+        const coord = getCoordDe(p);
         const asesor = getUser(p.asesor_id);
         return `
           <tr class="is-clickable" data-open-prospect="${esc(p.id)}" tabindex="0">
@@ -1053,7 +1126,7 @@
     const attrs = (v) => (editable ? `data-edit-venta="${esc(v.id)}" tabindex="0"` : '');
 
     const rowsHtml = ventas.map((v) => {
-      const coord = getUser(v.coordinador_id);
+      const coord = getCoordDe(v);
       const asesor = getUser(v.asesor_id);
       return `
         <tr class="${editable ? 'is-clickable' : ''}" ${attrs(v)}>
@@ -1424,14 +1497,14 @@
   function renderDrawerContent() {
     if (!ui.drawerProspectId) return;
     const p = S.getState().data.prospectos.find((x) => x.id === ui.drawerProspectId);
-    if (!p) { closeDrawer(); return; }
+    if (!p || !S.canSee(p)) { closeDrawer(); return; }
     keepFocus(document.getElementById('drawer'), () => paintDrawer(p));
   }
 
   function paintDrawer(p) {
     const st = S.getState();
     const dev = getDev(p.desarrollo_id);
-    const coord = getUser(p.coordinador_id);
+    const coord = getCoordDe(p);
     const asesor = getUser(p.asesor_id);
     const segs = st.data.seguimientos.filter((s) => s.prospecto_id === p.id);
     const canCrit = S.canEditCriticalStage();
@@ -1471,7 +1544,7 @@
         ${contactButtons(p.telefono, saludo)}
         <button type="button" class="btn btn-secondary btn-sm" id="btn-drawer-edit">Editar ficha</button>
         ${S.isAsesor() && !p.apoyo_solicitado ? '<button type="button" class="btn btn-secondary btn-sm" id="btn-drawer-pedir-apoyo">Pedir apoyo</button>' : ''}
-        ${S.canManageVentas() ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-drawer-venta">${st.data.ventas.some((v) => v.prospecto_id === p.id) ? 'Ver venta' : 'Registrar venta'}</button>` : ''}
+        ${S.canManageVentas() ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-drawer-venta">${S.getVisibleVentas(true).some((v) => v.prospecto_id === p.id) ? 'Ver venta' : 'Registrar venta'}</button>` : ''}
       </div>
 
       <section class="detail-section">
@@ -1606,7 +1679,7 @@
     el('btn-drawer-pedir-apoyo')?.addEventListener('click', () => openSolicitarApoyoModal(p));
     el('btn-drawer-atender-apoyo')?.addEventListener('click', () => openAtenderApoyoModal(p.id));
     el('btn-drawer-venta')?.addEventListener('click', () => {
-      const existingVenta = S.getState().data.ventas.find((v) => v.prospecto_id === p.id);
+      const existingVenta = S.getVisibleVentas(true).find((v) => v.prospecto_id === p.id);
       openVentaModal(existingVenta || null, p);
     });
 
@@ -1894,11 +1967,11 @@
       cita_estatus: 'Sin cita',
       motivo_perdida: '',
       notas: ''
-    }, existing || {}, savedDraft || {});
+    }, existing || {}, existing ? { coordinador_id: S.coordIdDe(existing) } : {}, savedDraft || {});
 
     const devs = S.getVisibleDesarrollos();
-    const coords = st.data.equipo.filter((u) => u.rol === 'Coordinador' && String(u.activo).toLowerCase() !== 'no');
-    const asesores = S.isCoord() ? S.getMyAsesores() : st.data.equipo.filter((u) => u.rol === 'Asesor' && String(u.activo).toLowerCase() !== 'no');
+    const coords = st.data.equipo.filter((u) => S.isCoord(u) && String(u.activo).toLowerCase() !== 'no');
+    const asesores = S.isCoord() ? S.getMyAsesores() : st.data.equipo.filter((u) => S.isAsesor(u) && String(u.activo).toLowerCase() !== 'no');
     const canCrit = S.canEditCriticalStage();
 
     const todayISO = dateOffsetISO(0);
@@ -2181,6 +2254,20 @@
     const otraFechaWrap = document.getElementById('pm-otra-fecha-wrap');
     const dupAlert = document.getElementById('pm-dup-alert');
 
+    // Coordinador y asesor siempre del mismo equipo
+    const coordSel = document.getElementById('p-coord');
+    const asesorSel = document.getElementById('p-asesor');
+    if (coordSel && asesorSel) {
+      asesorSel.addEventListener('change', () => {
+        const suCoord = getUser(asesorSel.value)?.coordinador_id;
+        if (suCoord) coordSel.value = suCoord;
+      });
+      coordSel.addEventListener('change', () => {
+        const suCoord = getUser(asesorSel.value)?.coordinador_id;
+        if (suCoord && suCoord !== coordSel.value) asesorSel.value = '';
+      });
+    }
+
     // ---- Recolectar datos limpios para borrador y guardado ----
     const collect = () => {
       const fd = new FormData(form);
@@ -2298,7 +2385,7 @@
         dupAlert.innerHTML = '';
         return;
       }
-      const match = S.getState().data.prospectos.find((p) => {
+      const match = S.getVisibleProspectos(true).find((p) => {
         if (existing && p.id === existing.id) return false;
         return phoneKey10(p.telefono) === key;
       });
@@ -2501,7 +2588,7 @@
   function openVentaModal(existing, fromProspect) {
     const st = S.getState();
     const devs = S.getVisibleDesarrollos();
-    const coords = st.data.equipo.filter((u) => u.rol === 'Coordinador' && String(u.activo).toLowerCase() !== 'no');
+    const coords = st.data.equipo.filter((u) => S.isCoord(u) && String(u.activo).toLowerCase() !== 'no');
     const estatusVenta = S.getCatalogo('estatus_venta');
     const creditos = S.getCatalogo('tipos_credito');
 
@@ -2520,6 +2607,8 @@
       fecha_apartado: S.nowDate(), fecha_firma_contrato: '', fecha_escritura: '',
       estatus_venta: 'Apartado', notas: ''
     }, existing || {});
+    data.coordinador_id = S.coordIdDe(data);
+    const coordFijo = !!getUser(data.asesor_id)?.coordinador_id;
 
     const m = openModal(existing ? 'Editar venta' : 'Registrar venta', `
       <form id="form-venta" class="form-stack">
@@ -2550,12 +2639,13 @@
             <label for="v-credito">Tipo de crédito</label>
             <select id="v-credito" name="tipo_credito">${optionsHtml(creditos, data.tipo_credito)}</select>
           </div>
-          <div class="field">
+          <div class="field"${S.isCoord() ? ' hidden' : ''}>
             <label for="v-coord">Coordinador</label>
-            <select id="v-coord" name="coordinador_id">
+            <select id="v-coord" name="coordinador_id"${coordFijo || S.isCoord() ? ' disabled' : ''}>
               <option value="">Sin especificar</option>
               ${peopleOptions(coords, data.coordinador_id)}
             </select>
+            ${coordFijo ? `<span class="field-help">Es el de ${esc(getUser(data.asesor_id).nombre)}.</span>` : ''}
           </div>
         </div>
         <div class="form-row">
@@ -2636,20 +2726,22 @@
       nombre: '', rol: 'Asesor', coordinador_id: '', telefono: '', correo: '',
       desarrollos: 'DES-01', activo: 'Sí', pin_acceso: '', notas: ''
     }, existing || {});
-    const coords = st.data.equipo.filter((c) => c.rol === 'Coordinador');
+    const coords = st.data.equipo.filter((c) => S.isCoord(c));
     const m = openModal(existing ? 'Editar miembro' : 'Agregar miembro', `
       <form id="form-user" class="form-stack">
         <div class="form-row">
           <div class="field"><label for="u-nombre">Nombre completo</label><input type="text" id="u-nombre" name="nombre" value="${esc(u.nombre)}" required></div>
           <div class="field"><label for="u-rol">Rol de acceso</label><select id="u-rol" name="rol">${optionsHtml(['Dirección / Admin', 'Coordinador', 'Asesor'], u.rol)}</select></div>
         </div>
+        <p class="field-help" id="u-rol-help"></p>
         <div class="form-row">
-          <div class="field">
-            <label for="u-coord">Reporta a</label>
+          <div class="field" id="u-coord-wrap">
+            <label for="u-coord">Coordinador a cargo</label>
             <select id="u-coord" name="coordinador_id">
               <option value="">Ninguno</option>
               ${peopleOptions(coords, u.coordinador_id)}
             </select>
+            <span class="field-help">Solo ese coordinador verá sus prospectos.</span>
           </div>
           <div class="field">
             <label for="u-activo">Estatus</label>
@@ -2674,6 +2766,16 @@
         </div>
       </form>
     `);
+    const rolSel = document.getElementById('u-rol');
+    const syncRol = () => {
+      const r = { rol: rolSel.value };
+      document.getElementById('u-coord-wrap').hidden = !S.isAsesor(r);
+      document.getElementById('u-rol-help').textContent = S.isAdmin(r)
+        ? 'Ve y edita todo: coordinadores, asesores, prospectos y ventas.'
+        : (S.isCoord(r) ? 'Ve solo a sus asesores, con sus prospectos y ventas.' : 'Ve solo los prospectos que tiene asignados.');
+    };
+    rolSel.addEventListener('change', syncRol);
+    syncRol();
     // Desarrollos: se eligen por nombre; en la hoja se guardan igual que antes («Todos» o IDs con coma)
     const devsHidden = document.getElementById('u-devs');
     const pills = document.getElementById('u-devs-pills');
@@ -2815,6 +2917,8 @@
     const root = document.getElementById('contenido-principal');
     if (!root) return;
     const boardX = ui.paintedView === ui.view ? (root.querySelector('.board-scroll')?.scrollLeft || 0) : 0;
+    // Un asesor no tiene tablero general ni pantalla de ventas
+    if (S.getState().currentUser && S.isAsesor() && ['resumen', 'ventas'].includes(ui.view)) ui.view = 'agenda';
     keepFocus(root, () => {
       if (!S.getState().currentUser && ui.view !== 'ajustes') renderSinDatos(root);
       else if (ui.view === 'resumen') renderResumen(root);

@@ -10,6 +10,18 @@ CRM comercial multi-desarrollo para la constructora **Esphabit**, diseñado para
   - **Gerencia / Dirección («Panel de dirección»):** supervisa el desempeño global por coordinador (con número de asesores, porcentajes de conversión y monto vendido), monitorea los **clientes importantes en proceso de cierre** y controla las ventas y escrituras.
 - **Modo demostración:** listo para probar los 3 perfiles al instante sin exponer datos reales.
 
+## Quién ve qué
+| Rol (pestaña `Equipo`) | Prospectos y ventas | Equipo | Configuración |
+|---|---|---|---|
+| **Dirección / Admin** (también Gerente, Director o Maestro) | Todo | Todos los coordinadores y asesores | Sí; también reparte por turno |
+| **Coordinador** | Solo los de su equipo | Él y sus asesores | No |
+| **Asesor** | Solo los asignados a él | Él y su coordinador | No |
+
+- El equipo se define con `coordinador_id` en la fila del asesor. Si cambia de coordinador, sus prospectos **y sus ventas** pasan al nuevo.
+- Un asesor sin `coordinador_id` no aparece en ningún equipo: solo Dirección ve su cartera (salvo los registros con coordinador asignado directamente).
+- El filtro se aplica en `Code.gs`, antes de enviar los datos. **Al cambiar ese archivo hay que publicar una nueva versión en Apps Script**; publicar la página no lo actualiza.
+- Cada PIN debe ser único: si dos personas activas lo comparten, no se permite la entrada.
+
 ## Cómo conectar o actualizar `Code.gs` en Google Sheets
 1. Abre tu hoja **`CRM_Esphabit_BD`**.
 2. Entra a **Extensiones → Apps Script**.

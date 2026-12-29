@@ -122,14 +122,18 @@ window.CRMStore = (function () {
   }
 
   // ---- Permisos por rol ----
+  // Dirección / Gerencia ve todo; Coordinador, solo su equipo; cualquier otro rol, solo lo suyo.
+  // Mismas reglas que apps-script/Code.gs, que es quien realmente protege los datos.
+  const ROLES_ADMIN = ['admin', 'administrador', 'administradora', 'administracion', 'direccion', 'director', 'directora', 'gerente', 'gerencia', 'maestro', 'maestra'];
+  const rolPalabras = (u) => String((u && u.rol) || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z]+/);
+
   function isAdmin(user) {
-    const u = user || state.currentUser;
-    return !!u && (String(u.rol).includes('Admin') || String(u.rol).includes('Dirección') || String(u.rol).includes('Gerente'));
+    return rolPalabras(user || state.currentUser).some((w) => ROLES_ADMIN.includes(w));
   }
 
   function isCoord(user) {
     const u = user || state.currentUser;
-    return !!u && String(u.rol) === 'Coordinador';
+    return !isAdmin(u) && rolPalabras(u).some((w) => w === 'coordinador' || w === 'coordinadora');
   }
 
   function isAsesor(user) {
@@ -141,9 +145,43 @@ window.CRMStore = (function () {
   function canManageSettings(user) { return isAdmin(user); }
   function canManageVentas(user) { return isAdmin(user) || isCoord(user); }
 
+  // Coordinador responsable: manda el equipo actual del asesor; sin él, el coordinador asignado al registro.
+  function coordIdDe(rec) {
+    const a = rec.asesor_id ? state.data.equipo.find((u) => u.id === rec.asesor_id) : null;
+    if (a && isCoord(a)) return a.id;
+    return (a && a.coordinador_id) || rec.coordinador_id || '';
+  }
+
+  function canSee(rec) {
+    const u = state.currentUser;
+    if (!u || !rec) return false;
+    if (isAdmin(u)) return true;
+    if (isCoord(u)) return coordIdDe(rec) === u.id;
+    return rec.asesor_id === u.id;
+  }
+
+  function findProspecto(id) {
+    const p = state.data.prospectos.find((x) => x.id === id);
+    if (!p || !canSee(p)) throw new Error('Prospecto no encontrado.');
+    return p;
+  }
+
+  function aplicarResponsables(data) {
+    const u = state.currentUser;
+    if (isCoord(u)) {
+      const a = data.asesor_id ? state.data.equipo.find((x) => x.id === data.asesor_id) : null;
+      if (data.asesor_id && data.asesor_id !== u.id && !(a && a.coordinador_id === u.id)) {
+        throw new Error('Solo puedes asignar a asesores de tu equipo.');
+      }
+      data.coordinador_id = u.id;
+    } else if (data.asesor_id) {
+      data.coordinador_id = coordIdDe(data);
+    }
+  }
+
   function getMyAsesores(coordId) {
     const cid = coordId || (isCoord() ? state.currentUser.id : '');
-    const active = state.data.equipo.filter((u) => u.rol === 'Asesor' && String(u.activo).toLowerCase() !== 'no');
+    const active = state.data.equipo.filter((u) => isAsesor(u) && String(u.activo).toLowerCase() !== 'no');
     if (cid) return active.filter((u) => u.coordinador_id === cid);
     return active;
   }
@@ -157,34 +195,17 @@ window.CRMStore = (function () {
     return state.data.desarrollos.filter((d) => allowed.includes(d.id));
   }
 
-  function getVisibleProspectos(ignoreDevFilter) {
-    const u = state.currentUser;
-    let list = state.data.prospectos.slice();
-    if (isCoord(u)) {
-      const misAsesores = state.data.equipo.filter((e) => e.coordinador_id === u.id).map((e) => e.id);
-      list = list.filter((p) => p.coordinador_id === u.id || misAsesores.includes(p.asesor_id));
-    } else if (isAsesor(u)) {
-      list = list.filter((p) => p.asesor_id === u.id);
-    }
-    if (!ignoreDevFilter && state.devFilter && state.devFilter !== 'ALL') {
-      list = list.filter((p) => p.desarrollo_id === state.devFilter);
-    }
-    return list;
+  function getVisible(tabla, ignoreDevFilter) {
+    const todos = ignoreDevFilter || !state.devFilter || state.devFilter === 'ALL';
+    return state.data[tabla].filter((r) => canSee(r) && (todos || r.desarrollo_id === state.devFilter));
   }
+  const getVisibleProspectos = (ignoreDevFilter) => getVisible('prospectos', ignoreDevFilter);
+  const getVisibleVentas = (ignoreDevFilter) => getVisible('ventas', ignoreDevFilter);
 
-  function getVisibleVentas(ignoreDevFilter) {
-    const u = state.currentUser;
-    let list = state.data.ventas.slice();
-    if (isCoord(u)) {
-      const misAsesores = state.data.equipo.filter((e) => e.coordinador_id === u.id).map((e) => e.id);
-      list = list.filter((v) => v.coordinador_id === u.id || misAsesores.includes(v.asesor_id));
-    } else if (isAsesor(u)) {
-      list = list.filter((v) => v.asesor_id === u.id);
-    }
-    if (!ignoreDevFilter && state.devFilter && state.devFilter !== 'ALL') {
-      list = list.filter((v) => v.desarrollo_id === state.devFilter);
-    }
-    return list;
+  // Quien entra empieza viendo todo lo que le toca, no el filtro que dejó otra persona
+  function resetDevFilter() {
+    state.devFilter = 'ALL';
+    localStorage.setItem(KEYS.devFilter, 'ALL');
   }
 
   // ---- Conexión Google Sheets ----
@@ -248,7 +269,7 @@ window.CRMStore = (function () {
 
   async function connectSheets(url, pin) {
     // Si la URL o el PIN nuevos fallan, se conserva la conexión que ya funcionaba.
-    const prev = { url: state.sheetsUrl, pin: state.sheetsPin, err: state.syncError };
+    const prev = { url: state.sheetsUrl, pin: state.sheetsPin, err: state.syncError, uid: state.mode === 'sheets' ? state.currentUser?.id : '' };
     state.sheetsUrl = String(url || '').trim();
     state.sheetsPin = String(pin || '').trim();
     const ok = await syncFromSheets();
@@ -260,6 +281,7 @@ window.CRMStore = (function () {
       notify();
       throw new Error(msg);
     }
+    if (state.currentUser.id !== prev.uid) { resetDevFilter(); notify(); }
     return true;
   }
 
@@ -280,6 +302,7 @@ window.CRMStore = (function () {
     if (found) {
       state.currentUser = found;
       localStorage.setItem(KEYS.demoUserId, found.id);
+      resetDevFilter();
       notify();
     }
   }
@@ -293,25 +316,22 @@ window.CRMStore = (function () {
   // ---- Operaciones CRUD ----
   async function saveProspecto(record, notaEtapa) {
     const u = state.currentUser;
-    const prev = record.id ? state.data.prospectos.find((p) => p.id === record.id) : null;
+    const prev = record.id ? findProspecto(record.id) : null;
     const critical = getCatalogo('etapas_criticas');
 
-    if (isCoord(u)) {
-      const misIds = getMyAsesores(u.id).map((a) => a.id);
-      const mismoAsesor = prev && prev.asesor_id === record.asesor_id;
-      if (record.asesor_id && !mismoAsesor && !misIds.includes(record.asesor_id)) {
-        throw new Error('Solo puedes asignar prospectos a asesores de tu equipo.');
-      }
-      if (!prev) record.coordinador_id = u.id;
-    } else if (isAsesor(u)) {
+    if (!isAsesor(u)) {
+      aplicarResponsables(record);
+    } else {
       const targetStage = record.etapa || (prev ? prev.etapa : 'Nuevo');
       const prevStage = prev ? prev.etapa : 'Nuevo';
       if (targetStage !== prevStage && critical.includes(targetStage)) {
         throw new Error(`Solo tu Coordinador o Gerencia puede cambiar a "${targetStage}".`);
       }
+      delete record.asesor_id;
+      delete record.coordinador_id;
       if (!prev) {
         record.asesor_id = u.id;
-        if (u.coordinador_id) record.coordinador_id = u.coordinador_id;
+        record.coordinador_id = u.coordinador_id || '';
       }
     }
 
@@ -382,8 +402,7 @@ window.CRMStore = (function () {
 
   async function addSeguimiento(segData) {
     const u = state.currentUser;
-    const p = state.data.prospectos.find((x) => x.id === segData.prospecto_id);
-    if (!p) throw new Error('Prospecto no encontrado.');
+    const p = findProspecto(segData.prospecto_id);
     const critical = getCatalogo('etapas_criticas');
 
     const nextStage = segData.etapa_nueva || p.etapa;
@@ -430,8 +449,7 @@ window.CRMStore = (function () {
       applySnapshot(res.snapshot);
       return res.result;
     }
-    const p = state.data.prospectos.find((x) => x.id === prospectoId);
-    if (!p) throw new Error('Prospecto no encontrado.');
+    const p = findProspecto(prospectoId);
     const now = nowDateTime();
     p.apoyo_solicitado = motivo;
     p.apoyo_nota = nota || '';
@@ -461,8 +479,7 @@ window.CRMStore = (function () {
       applySnapshot(res.snapshot);
       return res.result;
     }
-    const p = state.data.prospectos.find((x) => x.id === prospectoId);
-    if (!p) throw new Error('Prospecto no encontrado.');
+    const p = findProspecto(prospectoId);
     const now = nowDateTime();
     const prevStage = p.etapa;
     p.etapa = etapaNueva || p.etapa;
@@ -511,6 +528,9 @@ window.CRMStore = (function () {
 
   async function saveVenta(ventaData) {
     if (!canManageVentas()) throw new Error('Solo Coordinador o Gerencia puede registrar o editar ventas.');
+    if (ventaData.id && !canSee(state.data.ventas.find((v) => v.id === ventaData.id))) throw new Error('Venta no encontrada.');
+    if (ventaData.prospecto_id) findProspecto(ventaData.prospecto_id);
+    aplicarResponsables(ventaData);
     if (state.mode === 'sheets') {
       const res = await apiPost('saveVenta', ventaData);
       applySnapshot(res.snapshot);
@@ -610,6 +630,7 @@ window.CRMStore = (function () {
 
   async function saveUsuario(usrData) {
     if (!canManageSettings()) throw new Error('Solo Dirección / Gerencia puede gestionar el equipo.');
+    if (usrData.rol && !isAsesor(usrData)) usrData.coordinador_id = ''; // solo un asesor reporta a un coordinador
     if (state.mode === 'sheets') {
       const res = await apiPost('saveUsuario', usrData);
       applySnapshot(res.snapshot);
@@ -635,16 +656,16 @@ window.CRMStore = (function () {
   }
 
   async function repartirPorTurno() {
-    if (!canManageVentas()) throw new Error('Solo Coordinador o Gerencia puede repartir por turno.');
+    if (!isAdmin()) throw new Error('Solo Dirección / Gerencia puede repartir por turno.');
     if (state.mode === 'sheets') {
       const res = await apiPost('repartirTurno', { desarrollo_id: state.devFilter });
       applySnapshot(res.snapshot);
       return res.result?.asignados || 0;
     }
-    const coords = state.data.equipo.filter((u) => u.rol === 'Coordinador' && String(u.activo).toLowerCase() !== 'no');
+    const coords = state.data.equipo.filter((u) => isCoord(u) && String(u.activo).toLowerCase() !== 'no');
     if (!coords.length) throw new Error('No hay coordinadores activos.');
     let idx = state.data.turno_coordinador_idx || 0;
-    const pendientes = getVisibleProspectos().filter((p) => !p.coordinador_id && p.etapa !== 'Perdido / Descartado');
+    const pendientes = getVisibleProspectos().filter((p) => !coordIdDe(p) && p.etapa !== 'Perdido / Descartado');
     const now = nowDateTime();
     pendientes.forEach((p) => {
       const coord = coords[idx % coords.length];
@@ -689,20 +710,22 @@ window.CRMStore = (function () {
   }
 
   // ---- Borradores ----
+  // Cada persona tiene los suyos, aunque compartan el mismo equipo de cómputo
+  const draftId = (key) => `${state.mode}:${state.currentUser?.id || ''}:${key}`;
   function getDraft(key) {
-    try { return JSON.parse(localStorage.getItem(KEYS.drafts) || '{}')[key] || null; } catch (_) { return null; }
+    try { return JSON.parse(localStorage.getItem(KEYS.drafts) || '{}')[draftId(key)] || null; } catch (_) { return null; }
   }
   function setDraft(key, val) {
     try {
       const all = JSON.parse(localStorage.getItem(KEYS.drafts) || '{}');
-      all[key] = val;
+      all[draftId(key)] = val;
       localStorage.setItem(KEYS.drafts, JSON.stringify(all));
     } catch (_) {}
   }
   function clearDraft(key) {
     try {
       const all = JSON.parse(localStorage.getItem(KEYS.drafts) || '{}');
-      delete all[key];
+      delete all[draftId(key)];
       localStorage.setItem(KEYS.drafts, JSON.stringify(all));
     } catch (_) {}
   }
@@ -731,7 +754,7 @@ window.CRMStore = (function () {
     subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
     init, initTheme, applyTheme, toggleTheme,
     isAdmin, isCoord, isAsesor, canEditCriticalStage, canManageSettings, canManageVentas,
-    getMyAsesores, getVisibleDesarrollos, getVisibleProspectos, getVisibleVentas,
+    canSee, coordIdDe, getMyAsesores, getVisibleDesarrollos, getVisibleProspectos, getVisibleVentas,
     syncFromSheets, connectSheets, switchToDemo, setDemoUser, setDevFilter,
     saveProspecto, addSeguimiento, solicitarApoyo, atenderApoyo, saveCatalogo,
     saveVenta, saveDesarrollo, saveUsuario, repartirPorTurno,

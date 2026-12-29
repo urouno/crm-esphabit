@@ -1,4 +1,4 @@
-const CACHE = 'crm-esphabit-v2';
+const CACHE = 'crm-esphabit-v3';
 const ASSETS = [
   './',
   './index.html',

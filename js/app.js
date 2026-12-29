@@ -103,8 +103,9 @@
   }
 
   function califBadgeClass(calif) {
+    if (calif === 'Alto') return 'badge-success';
     if (calif === 'Caliente') return 'badge-danger';
-    if (calif === 'Tibio') return 'badge-accent';
+    if (calif === 'Medio' || calif === 'Tibio') return 'badge-accent';
     return 'badge-neutral';
   }
 
@@ -1567,7 +1568,7 @@
           <div><div class="detail-kv-label">Asesor</div><div class="detail-kv-val">${esc(asesor ? asesor.nombre : '—')}</div></div>
           <div><div class="detail-kv-label">Crédito / Monto</div><div class="detail-kv-val tabular">${esc(p.tipo_credito || '—')}${p.monto_credito ? ' · ' + fmtMoney(p.monto_credito) : ''}</div></div>
           <div><div class="detail-kv-label">Prototipo / Unidad</div><div class="detail-kv-val">${esc([p.prototipo_interes, p.unidad_interes].filter(Boolean).join(' · ') || '—')}</div></div>
-          <div><div class="detail-kv-label">Empresa / NSS</div><div class="detail-kv-val">${esc(p.empresa_trabajo || '—')} · NSS: ${esc(p.nss_capturado || 'No')}</div></div>
+          <div><div class="detail-kv-label">Empresa / Precalificación</div><div class="detail-kv-val">${esc(p.empresa_trabajo || '—')} · ${esc(p.nss_capturado || 'Sin confirmar')}</div></div>
           <div><div class="detail-kv-label">Cita</div><div class="detail-kv-val">${p.cita_fecha ? esc(fmtDateShort(p.cita_fecha) + ' (' + p.cita_estatus + ')') : 'Sin cita'}</div></div>
         </div>
         ${p.notas ? `<div class="role-notice" style="margin-top:12px;"><strong>Notas:</strong> ${esc(p.notas)}</div>` : ''}
@@ -1683,16 +1684,21 @@
   }
 
   // ---- Modales ----
-  function openModal(title, htmlContent) {
+  function openModal(title, htmlContent, opts) {
+    const modal = document.getElementById('modal');
+    modal.classList.remove('modal-prospect');
+    if (opts && opts.modalClass) modal.classList.add(opts.modalClass);
     document.getElementById('modal-title').textContent = title;
     document.getElementById('modal-body').innerHTML = htmlContent;
     document.getElementById('modal-backdrop').hidden = false;
-    document.getElementById('modal').hidden = false;
+    modal.hidden = false;
   }
 
   function closeModal() {
+    const modal = document.getElementById('modal');
     document.getElementById('modal-backdrop').hidden = true;
-    document.getElementById('modal').hidden = true;
+    modal.hidden = true;
+    modal.classList.remove('modal-prospect');
   }
 
   function openSolicitarApoyoModal(p) {
@@ -1778,6 +1784,88 @@
     });
   }
 
+  // ---- Helpers para captura rápida de prospectos ----
+  function formatPhoneMX(raw) {
+    const digits = String(raw || '').replace(/\D/g, '');
+    if (!digits) return '';
+    if (digits.length > 10 && digits.startsWith('52')) {
+      const rest = digits.slice(2, 12);
+      if (rest.length <= 2) return `+52 ${rest}`;
+      if (rest.length <= 6) return `+52 ${rest.slice(0, 2)} ${rest.slice(2)}`;
+      return `+52 ${rest.slice(0, 2)} ${rest.slice(2, 6)} ${rest.slice(6, 10)}`;
+    }
+    const d = digits.slice(0, 10);
+    if (d.length <= 2) return d;
+    if (d.length <= 6) return `${d.slice(0, 2)} ${d.slice(2)}`;
+    return `${d.slice(0, 2)} ${d.slice(2, 6)} ${d.slice(6, 10)}`;
+  }
+
+  function phoneKey10(raw) {
+    const digits = String(raw || '').replace(/\D/g, '');
+    return digits.length >= 10 ? digits.slice(-10) : digits;
+  }
+
+  function formatMoneyInput(raw) {
+    const digits = String(raw || '').replace(/\D/g, '');
+    if (!digits) return '';
+    return '$' + Number(digits).toLocaleString('es-MX');
+  }
+
+  function parseMoneyDigits(raw) {
+    return String(raw || '').replace(/\D/g, '');
+  }
+
+  function dateOffsetISO(days) {
+    const d = new Date();
+    d.setDate(d.getDate() + days);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function detectIntegrationOrigin(origenes) {
+    try {
+      const params = new URLSearchParams(window.location.search || '');
+      const raw = params.get('origen') || params.get('utm_source') || params.get('source') || params.get('ref') || '';
+      const hasFb = params.has('fbclid');
+      const hasG = params.has('gclid');
+      const key = norm(raw);
+      if (!key && !hasFb && !hasG) return '';
+      const exact = origenes.find((o) => norm(o) === key);
+      if (exact) return exact;
+      if (key.includes('whatsapp') || key === 'wa' || key.includes('meta')) {
+        return origenes.find((o) => norm(o).includes('whatsapp')) || 'Meta Ads WhatsApp';
+      }
+      if (key.includes('messenger') || key === 'msg') {
+        return origenes.find((o) => norm(o).includes('messenger')) || 'Messenger';
+      }
+      if (key.includes('instagram') || key === 'ig') {
+        return origenes.find((o) => norm(o).includes('instagram')) || 'Instagram';
+      }
+      if (key.includes('facebook') || key === 'fb' || hasFb) {
+        return origenes.find((o) => norm(o).includes('facebook')) || 'Facebook';
+      }
+      if (key.includes('refer')) {
+        return origenes.find((o) => norm(o).includes('referido')) || 'Referido';
+      }
+      if (hasG) return origenes.find((o) => norm(o).includes('google')) || origenes.find((o) => norm(o) === 'otro') || '';
+      return '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function normalizeInterestValue(val) {
+    const v = String(val || '').trim();
+    if (v === 'Caliente' || v === 'Alto') return 'Alto';
+    if (v === 'Tibio' || v === 'Medio') return 'Medio';
+    if (v === 'Frío' || v === 'Bajo') return 'Bajo';
+    return '';
+  }
+
+  function isLostStage(etapa) {
+    const n = norm(etapa);
+    return n.includes('perdido') || n.includes('descartado');
+  }
+
   function openProspectModal(existing) {
     const st = S.getState();
     const draftKey = existing ? `edit_${existing.id}` : 'new_prospect';
@@ -1785,183 +1873,595 @@
     const origenes = S.getCatalogo('origenes');
     const etapas = S.getCatalogo('etapas');
     const criticas = S.getCatalogo('etapas_criticas');
-    const califs = S.getCatalogo('calificaciones');
     const creditos = S.getCatalogo('tipos_credito');
     const motivos = S.getCatalogo('motivos_perdida');
 
+    const detectedOrigin = !existing ? detectIntegrationOrigin(origenes) : '';
+
     const data = Object.assign({
       desarrollo_id: (st.devFilter !== 'ALL' ? st.devFilter : st.data.desarrollos[0]?.id) || 'DES-01',
-      nombre: '', telefono: '', correo: '',
-      origen: origenes[0] || 'Meta Ads WhatsApp',
-      etapa: 'Nuevo', calificacion: 'Tibio',
+      nombre: '',
+      telefono: '',
+      correo: '',
+      origen: detectedOrigin || '',
+      etapa: 'Nuevo',
+      calificacion: '',
       coordinador_id: S.isCoord() ? st.currentUser.id : (S.isAsesor() ? (st.currentUser.coordinador_id || '') : ''),
       asesor_id: S.isAsesor() ? st.currentUser.id : '',
-      prototipo_interes: '', unidad_interes: '',
-      tipo_credito: creditos[0] || 'Infonavit', monto_credito: '',
-      empresa_trabajo: '', nss_capturado: 'No',
-      proximo_contacto: S.nowDate(), cita_fecha: '', cita_estatus: 'Sin cita',
-      motivo_perdida: '', notas: ''
+      prototipo_interes: '',
+      unidad_interes: '',
+      tipo_credito: '',
+      monto_credito: '',
+      empresa_trabajo: '',
+      nss_capturado: '',
+      proximo_contacto: '',
+      cita_fecha: '',
+      cita_estatus: 'Sin cita',
+      motivo_perdida: '',
+      notas: ''
     }, existing || {}, savedDraft || {});
 
     const devs = S.getVisibleDesarrollos();
     const coords = st.data.equipo.filter((u) => u.rol === 'Coordinador' && String(u.activo).toLowerCase() !== 'no');
-    // Coordinador solo ve a SUS asesores al reasignar
     const asesores = S.isCoord() ? S.getMyAsesores() : st.data.equipo.filter((u) => u.rol === 'Asesor' && String(u.activo).toLowerCase() !== 'no');
     const canCrit = S.canEditCriticalStage();
-    const selectedDev = getDev(data.desarrollo_id) || devs[0];
-    const protos = selectedDev && selectedDev.prototipos ? String(selectedDev.prototipos).split('|').map((s) => s.trim()).filter(Boolean) : [];
+
+    const todayISO = dateOffsetISO(0);
+    const tomorrowISO = dateOffsetISO(1);
+    const initialInterest = normalizeInterestValue(data.calificacion);
+
+    const primaryCreditButtons = ['Infonavit', 'Bancario', 'Contado', 'Otro'];
+    const otherCreditOptions = creditos.filter((c) => !['Infonavit', 'Bancario', 'Contado'].includes(c));
+    let activeCreditBtn = '';
+    if (['Infonavit', 'Bancario', 'Contado'].includes(data.tipo_credito)) {
+      activeCreditBtn = data.tipo_credito;
+    } else if (data.tipo_credito) {
+      activeCreditBtn = 'Otro';
+    }
+
+    let initialFollowMode = '';
+    if (data.proximo_contacto) {
+      const d10 = String(data.proximo_contacto).slice(0, 10);
+      if (d10 === todayISO) initialFollowMode = 'hoy';
+      else if (d10 === tomorrowISO) initialFollowMode = 'manana';
+      else initialFollowMode = 'otra';
+    }
+
+    const iconCheck = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`;
+    const iconCal = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/></svg>`;
+    const iconChevron = `<svg class="pm-acc-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>`;
 
     openModal(existing ? `Editar prospecto · ${existing.id}` : 'Nuevo prospecto', `
-      ${savedDraft ? `
-        <div class="draft-banner">
-          <span>Sigues donde te quedaste.</span>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-draft">Empezar de cero</button>
-        </div>
-      ` : ''}
-      <form id="form-prospect" class="form-stack" novalidate>
-        <div class="form-row">
-          <div class="field" id="f-nombre">
-            <label for="p-nombre">Nombre completo *</label>
-            <input type="text" id="p-nombre" name="nombre" value="${esc(data.nombre)}" required placeholder="Nombre y apellidos">
+      <p class="pm-subtitle">${existing ? 'Actualiza solo los datos que necesites.' : 'Con nombre y teléfono puedes guardar.'}</p>
+      <form id="form-prospect" class="pm-form" novalidate>
+        <div class="pm-scroll">
+          ${savedDraft ? `
+            <div class="draft-banner" style="margin-bottom:2px;">
+              <span>Sigues donde te quedaste.</span>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-draft">Empezar de cero</button>
+            </div>
+          ` : ''}
+
+          <div class="field pm-field-main" id="f-nombre">
+            <label for="p-nombre">Nombre completo</label>
+            <div class="pm-input-icon-wrap">
+              <svg class="pm-input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+              <input type="text" id="p-nombre" name="nombre" value="${esc(data.nombre)}" required autocomplete="name" placeholder="Ej. Ana López">
+            </div>
             <span class="field-error" hidden>Escribe el nombre del prospecto.</span>
           </div>
-          <div class="field" id="f-telefono">
-            <label for="p-telefono">Teléfono / WhatsApp *</label>
-            <input type="tel" id="p-telefono" name="telefono" inputmode="tel" value="${esc(data.telefono)}" required placeholder="10 dígitos">
-            <span class="field-error" hidden>Escribe un teléfono de contacto.</span>
-          </div>
-        </div>
 
-        <div class="form-row">
-          <div class="field">
-            <label for="p-dev">Desarrollo</label>
-            <select id="p-dev" name="desarrollo_id">
-              ${devs.map((d) => `<option value="${esc(d.id)}"${d.id === data.desarrollo_id ? ' selected' : ''}>${esc(d.nombre)}</option>`).join('')}
-            </select>
-          </div>
-          <div class="field">
-            <label for="p-origen">Origen del prospecto</label>
-            <select id="p-origen" name="origen">
-              ${origenes.map((o) => `<option value="${esc(o)}"${o === data.origen ? ' selected' : ''}>${esc(o)}</option>`).join('')}
-            </select>
-          </div>
-        </div>
-
-        <div class="form-row">
-          <div class="field">
-            <label for="p-etapa">Etapa</label>
-            <select id="p-etapa" name="etapa">
-              ${etapas.map((et) => {
-                const locked = !canCrit && criticas.includes(et) && et !== (existing?.etapa || 'Nuevo');
-                return `<option value="${esc(et)}"${et === data.etapa ? ' selected' : ''}${locked ? ' disabled' : ''}>${esc(et)}${locked ? ' (solo Coord./Dir.)' : ''}</option>`;
-              }).join('')}
-            </select>
-          </div>
-          <div class="field">
-            <label for="p-calif">Nivel de interés</label>
-            <select id="p-calif" name="calificacion">
-              ${califs.map((c) => `<option value="${esc(c)}"${c === data.calificacion ? ' selected' : ''}>${esc(c)}</option>`).join('')}
-            </select>
-          </div>
-        </div>
-
-        ${!S.isAsesor() ? `
-          <div class="form-row">
-            ${S.isAdmin() ? `
-              <div class="field">
-                <label for="p-coord">Coordinador</label>
-                <select id="p-coord" name="coordinador_id">
-                  <option value="">Sin asignar (por turno)</option>
-                  ${coords.map((c) => `<option value="${esc(c.id)}"${c.id === data.coordinador_id ? ' selected' : ''}>${esc(c.nombre)}</option>`).join('')}
-                </select>
-              </div>
-            ` : ''}
-            <div class="field">
-              <label for="p-asesor">${S.isCoord() ? 'Asignar a asesor de mi equipo' : 'Asesor asignado (opcional)'}</label>
-              <select id="p-asesor" name="asesor_id">
-                <option value="">Atiende coordinador directamente</option>
-                ${asesores.map((a) => `<option value="${esc(a.id)}"${a.id === data.asesor_id ? ' selected' : ''}>${esc(a.nombre)}</option>`).join('')}
-              </select>
+          <div class="field pm-field-main" id="f-telefono">
+            <label for="p-telefono">Teléfono / WhatsApp</label>
+            <div class="pm-input-icon-wrap">
+              <svg class="pm-input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+              <input type="tel" id="p-telefono" name="telefono" inputmode="tel" autocomplete="tel" value="${esc(formatPhoneMX(data.telefono))}" required placeholder="10 dígitos">
             </div>
+            <span class="field-error" hidden>Escribe un teléfono de contacto.</span>
+            <div class="pm-dup-alert" id="pm-dup-alert" hidden></div>
           </div>
-        ` : ''}
 
-        <div class="form-row">
-          <div class="field">
-            <label for="p-credito">Tipo de crédito</label>
-            <select id="p-credito" name="tipo_credito">
-              ${creditos.map((t) => `<option value="${esc(t)}"${t === data.tipo_credito ? ' selected' : ''}>${esc(t)}</option>`).join('')}
-            </select>
-          </div>
-          <div class="field">
-            <label for="p-monto">Monto aproximado de crédito (MXN)</label>
-            <input type="text" inputmode="decimal" id="p-monto" name="monto_credito" value="${esc(data.monto_credito)}" placeholder="Ej. 730000">
+          <div class="pm-opt-heading">Datos opcionales</div>
+
+          <div class="pm-accordion" id="pm-accordion">
+            <!-- Sección 1: Vivienda de interés -->
+            <section class="pm-acc-item" data-acc="vivienda">
+              <button type="button" class="pm-acc-trigger" aria-expanded="false" aria-controls="pm-panel-vivienda">
+                <span class="pm-acc-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/><path d="M9.5 21v-6h5v6"/></svg>
+                </span>
+                <span class="pm-acc-label">Vivienda de interés</span>
+                <span class="pm-acc-badge" id="pm-badge-vivienda" hidden></span>
+                ${iconChevron}
+              </button>
+              <div class="pm-acc-panel" id="pm-panel-vivienda" hidden>
+                <div class="field">
+                  <label for="p-dev">¿Qué desarrollo le interesa?</label>
+                  <select id="p-dev" name="desarrollo_id">
+                    ${devs.map((d) => `<option value="${esc(d.id)}"${d.id === data.desarrollo_id ? ' selected' : ''}>${esc(d.nombre)}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="p-proto">¿Qué modelo le gustó?</label>
+                  <div class="pm-proto-chips" id="pm-proto-chips"></div>
+                  <input type="text" id="p-proto" name="prototipo_interes" value="${esc(data.prototipo_interes)}" placeholder="Ej. 47 m² o 54 m²">
+                </div>
+                <div class="field">
+                  <label for="p-unidad">¿Dónde quiere vivir?</label>
+                  <input type="text" id="p-unidad" name="unidad_interes" value="${esc(data.unidad_interes)}" placeholder="Ej. Planta baja, Edif. B-101">
+                </div>
+              </div>
+            </section>
+
+            <!-- Sección 2: Crédito -->
+            <section class="pm-acc-item" data-acc="credito">
+              <button type="button" class="pm-acc-trigger" aria-expanded="false" aria-controls="pm-panel-credito">
+                <span class="pm-acc-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+                </span>
+                <span class="pm-acc-label">Crédito</span>
+                <span class="pm-acc-badge" id="pm-badge-credito" hidden></span>
+                ${iconChevron}
+              </button>
+              <div class="pm-acc-panel" id="pm-panel-credito" hidden>
+                <div class="field">
+                  <label>¿Con qué va a comprar?</label>
+                  <input type="hidden" id="p-credito" name="tipo_credito" value="${esc(data.tipo_credito)}">
+                  <div class="pm-choices pm-choices-4" id="pm-credit-btns">
+                    ${primaryCreditButtons.map((opt) => `
+                      <button type="button" class="pm-choice-btn${activeCreditBtn === opt ? ' is-selected' : ''}" data-credit-opt="${esc(opt)}">${esc(opt)}</button>
+                    `).join('')}
+                  </div>
+                </div>
+
+                <div class="field" id="pm-otro-credito-wrap" hidden>
+                  <label for="p-credito-otro">Especifica el tipo de crédito</label>
+                  <select id="p-credito-otro">
+                    <option value="Otro">Otro</option>
+                    ${otherCreditOptions.map((c) => `<option value="${esc(c)}"${c === data.tipo_credito ? ' selected' : ''}>${esc(c)}</option>`).join('')}
+                  </select>
+                </div>
+
+                <div id="pm-credit-financials" class="form-stack" style="gap:14px;" hidden>
+                  <div class="field">
+                    <label for="p-monto">¿Cuánto crédito tiene?</label>
+                    <input type="text" inputmode="numeric" id="p-monto" name="monto_credito" value="${esc(formatMoneyInput(data.monto_credito))}" placeholder="Ej. $730,000">
+                  </div>
+
+                  <div class="field" id="pm-empresa-wrap">
+                    <label for="p-empresa">Empresa donde labora</label>
+                    <input type="text" id="p-empresa" name="empresa_trabajo" value="${esc(data.empresa_trabajo)}" placeholder="Opcional">
+                  </div>
+
+                  <div class="field">
+                    <label>¿Tiene precalificación?</label>
+                    <input type="hidden" id="p-nss" name="nss_capturado" value="${esc(data.nss_capturado)}">
+                    <div class="pm-choices pm-choices-3" id="pm-precal-btns">
+                      ${['Sí', 'No', 'No sabe'].map((opt) => `
+                        <button type="button" class="pm-choice-btn${data.nss_capturado === opt ? ' is-selected' : ''}" data-precal-opt="${esc(opt)}">${esc(opt)}</button>
+                      `).join('')}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Sección 3: Origen y nivel de interés -->
+            <section class="pm-acc-item" data-acc="origen">
+              <button type="button" class="pm-acc-trigger" aria-expanded="false" aria-controls="pm-panel-origen">
+                <span class="pm-acc-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11v2a1 1 0 0 0 1 1h2l4 4V6L6 10H4a1 1 0 0 0-1 1z"/><path d="M14 9.5a5 5 0 0 1 0 5"/><path d="M17.5 7a8.5 8.5 0 0 1 0 10"/></svg>
+                </span>
+                <span class="pm-acc-label">Origen y nivel de interés</span>
+                <span class="pm-acc-badge" id="pm-badge-origen" hidden></span>
+                ${iconChevron}
+              </button>
+              <div class="pm-acc-panel" id="pm-panel-origen" hidden>
+                <div class="field">
+                  <div class="pm-label-row">
+                    <label for="p-origen">¿Cómo nos encontró?</label>
+                    ${detectedOrigin && !savedDraft ? `<span class="pm-auto-tag">Detectado automáticamente</span>` : ''}
+                  </div>
+                  <select id="p-origen" name="origen">
+                    <option value="">Sin especificar</option>
+                    ${origenes.map((o) => `<option value="${esc(o)}"${o === data.origen ? ' selected' : ''}>${esc(o)}</option>`).join('')}
+                  </select>
+                </div>
+
+                <div class="field">
+                  <label>¿Qué tan interesado está?</label>
+                  <input type="hidden" id="p-calif" name="calificacion" value="${esc(initialInterest)}">
+                  <div class="pm-choices pm-choices-3" id="pm-interest-btns">
+                    <button type="button" class="pm-choice-btn${initialInterest === 'Bajo' ? ' is-selected' : ''}" data-interest-opt="Bajo">
+                      <span class="pm-dot pm-dot-bajo" aria-hidden="true"></span>Bajo
+                    </button>
+                    <button type="button" class="pm-choice-btn${initialInterest === 'Medio' ? ' is-selected' : ''}" data-interest-opt="Medio">
+                      <span class="pm-dot pm-dot-medio" aria-hidden="true"></span>Medio
+                    </button>
+                    <button type="button" class="pm-choice-btn${initialInterest === 'Alto' ? ' is-selected' : ''}" data-interest-opt="Alto">
+                      <span class="pm-dot pm-dot-alto" aria-hidden="true"></span>Alto
+                    </button>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="p-etapa">Etapa</label>
+                  <select id="p-etapa" name="etapa">
+                    ${etapas.map((et) => {
+                      const locked = !canCrit && criticas.includes(et) && et !== (existing?.etapa || 'Nuevo');
+                      return `<option value="${esc(et)}"${et === data.etapa ? ' selected' : ''}${locked ? ' disabled' : ''}>${esc(et)}${locked ? ' (solo Coord./Dir.)' : ''}</option>`;
+                    }).join('')}
+                  </select>
+                </div>
+
+                <div class="field" id="pm-motivo-wrap" ${isLostStage(data.etapa) ? '' : 'hidden'}>
+                  <label for="p-motivo">Motivo de pérdida</label>
+                  <select id="p-motivo" name="motivo_perdida">
+                    <option value="">Selecciona un motivo</option>
+                    ${motivos.map((m) => `<option value="${esc(m)}"${m === data.motivo_perdida ? ' selected' : ''}>${esc(m)}</option>`).join('')}
+                  </select>
+                </div>
+
+                ${!S.isAsesor() ? `
+                  ${S.isAdmin() ? `
+                    <div class="field">
+                      <label for="p-coord">Coordinador</label>
+                      <select id="p-coord" name="coordinador_id">
+                        <option value="">Sin asignar (por turno)</option>
+                        ${coords.map((c) => `<option value="${esc(c.id)}"${c.id === data.coordinador_id ? ' selected' : ''}>${esc(c.nombre)}</option>`).join('')}
+                      </select>
+                    </div>
+                  ` : ''}
+                  <div class="field">
+                    <label for="p-asesor">${S.isCoord() ? 'Asignar a asesor de mi equipo' : 'Asesor asignado (opcional)'}</label>
+                    <select id="p-asesor" name="asesor_id">
+                      <option value="">Atiende coordinador directamente</option>
+                      ${asesores.map((a) => `<option value="${esc(a.id)}"${a.id === data.asesor_id ? ' selected' : ''}>${esc(a.nombre)}</option>`).join('')}
+                    </select>
+                  </div>
+                ` : ''}
+              </div>
+            </section>
+
+            <!-- Sección 4: Seguimiento y notas -->
+            <section class="pm-acc-item" data-acc="seguimiento">
+              <button type="button" class="pm-acc-trigger" aria-expanded="false" aria-controls="pm-panel-seguimiento">
+                <span class="pm-acc-icon" aria-hidden="true">${iconCal}</span>
+                <span class="pm-acc-label">Seguimiento y notas</span>
+                <span class="pm-acc-badge" id="pm-badge-seguimiento" hidden></span>
+                ${iconChevron}
+              </button>
+              <div class="pm-acc-panel" id="pm-panel-seguimiento" hidden>
+                <div class="field">
+                  <label>¿Cuándo lo contactas de nuevo?</label>
+                  <div class="pm-choices pm-choices-3" id="pm-follow-btns">
+                    <button type="button" class="pm-choice-btn${initialFollowMode === 'hoy' ? ' is-selected' : ''}" data-follow-opt="hoy">
+                      ${initialFollowMode === 'hoy' ? iconCheck : iconCal}<span>Hoy</span>
+                    </button>
+                    <button type="button" class="pm-choice-btn${initialFollowMode === 'manana' ? ' is-selected' : ''}" data-follow-opt="manana">
+                      ${initialFollowMode === 'manana' ? iconCheck : iconCal}<span>Mañana</span>
+                    </button>
+                    <button type="button" class="pm-choice-btn${initialFollowMode === 'otra' ? ' is-selected' : ''}" data-follow-opt="otra">
+                      ${initialFollowMode === 'otra' ? iconCheck : iconCal}<span>Otra fecha</span>
+                    </button>
+                  </div>
+                  <div id="pm-otra-fecha-wrap" style="margin-top:8px;" ${initialFollowMode === 'otra' ? '' : 'hidden'}>
+                    <input type="date" id="p-prox" name="proximo_contacto" value="${esc(data.proximo_contacto)}">
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="p-notas">¿Algo importante que recordar?</label>
+                  <textarea id="p-notas" name="notas" placeholder="Ej. Llamar después de las 5, horario de turno…">${esc(data.notas)}</textarea>
+                </div>
+              </div>
+            </section>
           </div>
         </div>
 
-        <div class="form-row">
-          <div class="field">
-            <label for="p-proto">Prototipo de interés</label>
-            <input type="text" id="p-proto" name="prototipo_interes" list="lista-protos" value="${esc(data.prototipo_interes)}" placeholder="Ej. 47 m² o 54 m²">
-            <datalist id="lista-protos">${protos.map((pr) => `<option value="${esc(pr)}">`).join('')}</datalist>
-          </div>
-          <div class="field">
-            <label for="p-unidad">Unidad / Ubicación deseada</label>
-            <input type="text" id="p-unidad" name="unidad_interes" value="${esc(data.unidad_interes)}" placeholder="Ej. Planta baja, Edif. B-101">
-          </div>
-        </div>
-
-        <div class="form-row">
-          <div class="field">
-            <label for="p-empresa">Empresa donde labora</label>
-            <input type="text" id="p-empresa" name="empresa_trabajo" value="${esc(data.empresa_trabajo)}" placeholder="Opcional">
-          </div>
-          <div class="field">
-            <label for="p-nss">¿Tiene NSS / precalificación?</label>
-            <select id="p-nss" name="nss_capturado">
-              <option value="No"${data.nss_capturado !== 'Sí' ? ' selected' : ''}>No</option>
-              <option value="Sí"${data.nss_capturado === 'Sí' ? ' selected' : ''}>Sí</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="form-row">
-          <div class="field">
-            <label for="p-prox">Próximo seguimiento</label>
-            <input type="date" id="p-prox" name="proximo_contacto" value="${esc(data.proximo_contacto)}">
-          </div>
-          <div class="field">
-            <label for="p-motivo">Motivo si se marca perdido</label>
-            <select id="p-motivo" name="motivo_perdida">
-              <option value="">Ninguno</option>
-              ${motivos.map((m) => `<option value="${esc(m)}"${m === data.motivo_perdida ? ' selected' : ''}>${esc(m)}</option>`).join('')}
-            </select>
-          </div>
-        </div>
-
-        <div class="field">
-          <label for="p-notas">Notas generales</label>
-          <textarea id="p-notas" name="notas" placeholder="Horario de turno, dudas clave, comentarios…">${esc(data.notas)}</textarea>
-        </div>
-
-        <div class="form-actions">
-          <button type="button" class="btn btn-secondary" id="btn-cancel-modal">Cancelar</button>
-          <button type="submit" class="btn btn-primary" id="btn-submit-prospect">${existing ? 'Guardar cambios' : 'Guardar prospecto'}</button>
+        <div class="pm-footer">
+          <button type="button" class="btn btn-ghost pm-btn-cancel" id="btn-cancel-modal">Cancelar</button>
+          <button type="submit" class="btn pm-btn-save" id="btn-submit-prospect">${existing ? 'Guardar cambios' : 'Guardar prospecto'}</button>
         </div>
       </form>
-    `);
+    `, { modalClass: 'modal-prospect' });
 
     const form = document.getElementById('form-prospect');
+    const telInput = document.getElementById('p-telefono');
+    const montoInput = document.getElementById('p-monto');
+    const devSelect = document.getElementById('p-dev');
+    const protoInput = document.getElementById('p-proto');
+    const protoChipsEl = document.getElementById('pm-proto-chips');
+    const creditoHidden = document.getElementById('p-credito');
+    const creditoOtroWrap = document.getElementById('pm-otro-credito-wrap');
+    const creditoOtroSelect = document.getElementById('p-credito-otro');
+    const financialsWrap = document.getElementById('pm-credit-financials');
+    const empresaWrap = document.getElementById('pm-empresa-wrap');
+    const nssHidden = document.getElementById('p-nss');
+    const califHidden = document.getElementById('p-calif');
+    const etapaSelect = document.getElementById('p-etapa');
+    const motivoWrap = document.getElementById('pm-motivo-wrap');
+    const motivoSelect = document.getElementById('p-motivo');
+    const proxInput = document.getElementById('p-prox');
+    const otraFechaWrap = document.getElementById('pm-otra-fecha-wrap');
+    const dupAlert = document.getElementById('pm-dup-alert');
+
+    // ---- Recolectar datos limpios para borrador y guardado ----
     const collect = () => {
       const fd = new FormData(form);
       const obj = {};
       fd.forEach((v, k) => { obj[k] = String(v).trim(); });
+      obj.monto_credito = parseMoneyDigits(obj.monto_credito);
+      if (obj.tipo_credito === 'Contado') {
+        obj.monto_credito = '';
+        obj.empresa_trabajo = '';
+        obj.nss_capturado = '';
+      } else if (obj.tipo_credito === 'Bancario') {
+        obj.empresa_trabajo = '';
+      }
+      if (!isLostStage(obj.etapa)) {
+        obj.motivo_perdida = '';
+      }
       if (existing) obj.id = existing.id;
       return obj;
     };
 
-    form.addEventListener('input', () => S.setDraft(draftKey, collect()));
-    form.addEventListener('change', () => S.setDraft(draftKey, collect()));
+    const persistDraft = () => {
+      S.setDraft(draftKey, collect());
+      updateSectionBadges();
+    };
+
+    // ---- Acordeón: una sección abierta a la vez ----
+    const accItems = Array.from(form.querySelectorAll('.pm-acc-item'));
+    const toggleSection = (targetItem) => {
+      const willOpen = !targetItem.classList.contains('is-open');
+      accItems.forEach((item) => {
+        const open = willOpen && item === targetItem;
+        item.classList.toggle('is-open', open);
+        const btn = item.querySelector('.pm-acc-trigger');
+        const panel = item.querySelector('.pm-acc-panel');
+        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        panel.hidden = !open;
+      });
+    };
+    accItems.forEach((item) => {
+      item.querySelector('.pm-acc-trigger').addEventListener('click', () => toggleSection(item));
+    });
+
+    // ---- Badges de resumen cuando la sección tiene datos ----
+    function setBadge(id, text) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = text || '';
+      el.hidden = !text;
+    }
+
+    function updateSectionBadges() {
+      const d = collect();
+      // Vivienda: mostrar prototipo/unidad o desarrollo si el usuario capturó algo
+      const vivParts = [d.prototipo_interes, d.unidad_interes].filter(Boolean);
+      const devObj = getDev(d.desarrollo_id);
+      setBadge('pm-badge-vivienda', vivParts.length ? vivParts.join(' · ') : (devs.length > 1 && devObj ? devObj.nombre : ''));
+
+      // Crédito
+      const credParts = [d.tipo_credito, d.monto_credito ? formatMoneyInput(d.monto_credito) : ''].filter(Boolean);
+      setBadge('pm-badge-credito', credParts.join(' · '));
+
+      // Origen y nivel de interés
+      const origParts = [d.calificacion, d.origen].filter(Boolean);
+      setBadge('pm-badge-origen', origParts.join(' · '));
+
+      // Seguimiento
+      let segLabel = '';
+      if (d.proximo_contacto) {
+        if (d.proximo_contacto === todayISO) segLabel = 'Hoy';
+        else if (d.proximo_contacto === tomorrowISO) segLabel = 'Mañana';
+        else segLabel = fmtDateShort(d.proximo_contacto);
+      } else if (d.notas) {
+        segLabel = 'Con nota';
+      }
+      setBadge('pm-badge-seguimiento', segLabel);
+    }
+
+    // ---- Prototipos dinámicos según desarrollo ----
+    function renderProtoChips() {
+      const dev = getDev(devSelect.value) || devs[0];
+      const list = dev && dev.prototipos ? String(dev.prototipos).split('|').map((s) => s.trim()).filter(Boolean) : [];
+      if (!list.length) {
+        protoChipsEl.innerHTML = '';
+        protoChipsEl.hidden = true;
+        return;
+      }
+      protoChipsEl.hidden = false;
+      const cur = protoInput.value.trim();
+      protoChipsEl.innerHTML = list.map((pr) => `
+        <button type="button" class="pm-proto-chip${cur === pr ? ' is-selected' : ''}" data-proto-val="${esc(pr)}">${esc(pr)}</button>
+      `).join('');
+      protoChipsEl.querySelectorAll('[data-proto-val]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const val = btn.getAttribute('data-proto-val');
+          protoInput.value = protoInput.value.trim() === val ? '' : val;
+          renderProtoChips();
+          persistDraft();
+        });
+      });
+    }
+    devSelect.addEventListener('change', () => { renderProtoChips(); persistDraft(); });
+    protoInput.addEventListener('input', () => {
+      const cur = protoInput.value.trim();
+      protoChipsEl.querySelectorAll('[data-proto-val]').forEach((btn) => {
+        btn.classList.toggle('is-selected', btn.getAttribute('data-proto-val') === cur);
+      });
+    });
+    renderProtoChips();
+
+    // ---- Teléfono: formato automático y detección de duplicados ----
+    function checkDuplicatePhone() {
+      const key = phoneKey10(telInput.value);
+      if (key.length < 10) {
+        dupAlert.hidden = true;
+        dupAlert.innerHTML = '';
+        return;
+      }
+      const match = S.getState().data.prospectos.find((p) => {
+        if (existing && p.id === existing.id) return false;
+        return phoneKey10(p.telefono) === key;
+      });
+      if (!match) {
+        dupAlert.hidden = true;
+        dupAlert.innerHTML = '';
+        return;
+      }
+      dupAlert.hidden = false;
+      dupAlert.innerHTML = `
+        <div><strong>Posible duplicado:</strong> ${esc(match.nombre)} (${esc(match.etapa)})</div>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-open-dup">Ver ficha</button>
+      `;
+      dupAlert.querySelector('#btn-open-dup')?.addEventListener('click', () => {
+        closeModal();
+        openProspectDrawer(match.id);
+      });
+    }
+
+    telInput.addEventListener('input', () => {
+      const formatted = formatPhoneMX(telInput.value);
+      if (telInput.value !== formatted) telInput.value = formatted;
+      checkDuplicatePhone();
+    });
+    checkDuplicatePhone();
+
+    // ---- Monto: formato automático $730,000 ----
+    montoInput.addEventListener('input', () => {
+      const formatted = formatMoneyInput(montoInput.value);
+      if (montoInput.value !== formatted) montoInput.value = formatted;
+    });
+
+    // ---- Crédito: selección directa y visibilidad condicional ----
+    function syncCreditVisibility() {
+      const val = creditoHidden.value;
+      const isOtro = !!val && !['Infonavit', 'Bancario', 'Contado'].includes(val);
+      creditoOtroWrap.hidden = !isOtro;
+      if (isOtro && creditoOtroSelect.value !== val) {
+        const hasOpt = Array.from(creditoOtroSelect.options).some((o) => o.value === val);
+        if (hasOpt) creditoOtroSelect.value = val;
+      }
+
+      const hasExistingFin = !!(existing && (existing.monto_credito || existing.empresa_trabajo || existing.nss_capturado));
+      const showFinancials = (val && val !== 'Contado') || (!val && hasExistingFin);
+      financialsWrap.hidden = !showFinancials;
+      empresaWrap.hidden = val === 'Bancario' || val === 'Contado';
+    }
+
+    form.querySelectorAll('[data-credit-opt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const opt = btn.getAttribute('data-credit-opt');
+        const wasSelected = btn.classList.contains('is-selected');
+        form.querySelectorAll('[data-credit-opt]').forEach((b) => b.classList.remove('is-selected'));
+        if (wasSelected) {
+          creditoHidden.value = '';
+        } else {
+          btn.classList.add('is-selected');
+          creditoHidden.value = opt === 'Otro' ? (creditoOtroSelect.value || 'Otro') : opt;
+        }
+        syncCreditVisibility();
+        persistDraft();
+      });
+    });
+
+    creditoOtroSelect.addEventListener('change', () => {
+      creditoHidden.value = creditoOtroSelect.value;
+      syncCreditVisibility();
+      persistDraft();
+    });
+    syncCreditVisibility();
+
+    // ---- Precalificación: Sí / No / No sabe (toggleable) ----
+    form.querySelectorAll('[data-precal-opt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const opt = btn.getAttribute('data-precal-opt');
+        const wasSelected = btn.classList.contains('is-selected');
+        form.querySelectorAll('[data-precal-opt]').forEach((b) => b.classList.remove('is-selected'));
+        if (wasSelected) {
+          nssHidden.value = '';
+        } else {
+          btn.classList.add('is-selected');
+          nssHidden.value = opt;
+        }
+        persistDraft();
+      });
+    });
+
+    // ---- Nivel de interés: Bajo / Medio / Alto (toggleable) ----
+    form.querySelectorAll('[data-interest-opt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const opt = btn.getAttribute('data-interest-opt');
+        const wasSelected = btn.classList.contains('is-selected');
+        form.querySelectorAll('[data-interest-opt]').forEach((b) => b.classList.remove('is-selected'));
+        if (wasSelected) {
+          califHidden.value = '';
+        } else {
+          btn.classList.add('is-selected');
+          califHidden.value = opt;
+        }
+        persistDraft();
+      });
+    });
+
+    // ---- Etapa y Motivo de pérdida condicional ----
+    etapaSelect.addEventListener('change', () => {
+      const lost = isLostStage(etapaSelect.value);
+      motivoWrap.hidden = !lost;
+      if (!lost) motivoSelect.value = '';
+      persistDraft();
+    });
+
+    // ---- Próximo contacto: Hoy / Mañana / Otra fecha ----
+    function renderFollowButtons(activeMode) {
+      form.querySelectorAll('[data-follow-opt]').forEach((btn) => {
+        const mode = btn.getAttribute('data-follow-opt');
+        const isSel = mode === activeMode;
+        btn.classList.toggle('is-selected', isSel);
+        const label = mode === 'hoy' ? 'Hoy' : (mode === 'manana' ? 'Mañana' : 'Otra fecha');
+        btn.innerHTML = `${isSel ? iconCheck : iconCal}<span>${label}</span>`;
+      });
+      otraFechaWrap.hidden = activeMode !== 'otra';
+    }
+
+    form.querySelectorAll('[data-follow-opt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.getAttribute('data-follow-opt');
+        const wasSelected = btn.classList.contains('is-selected');
+        if (wasSelected) {
+          proxInput.value = '';
+          renderFollowButtons('');
+        } else if (mode === 'hoy') {
+          proxInput.value = todayISO;
+          renderFollowButtons('hoy');
+        } else if (mode === 'manana') {
+          proxInput.value = tomorrowISO;
+          renderFollowButtons('manana');
+        } else {
+          renderFollowButtons('otra');
+          if (!proxInput.value || proxInput.value === todayISO || proxInput.value === tomorrowISO) {
+            proxInput.value = dateOffsetISO(2);
+          }
+          proxInput.focus();
+        }
+        persistDraft();
+      });
+    });
+
+    proxInput.addEventListener('change', () => {
+      if (proxInput.value === todayISO) renderFollowButtons('hoy');
+      else if (proxInput.value === tomorrowISO) renderFollowButtons('manana');
+      else if (proxInput.value) renderFollowButtons('otra');
+      else renderFollowButtons('');
+      persistDraft();
+    });
+
+    // ---- Borrador, cancelar, validación y envío ----
+    form.addEventListener('input', persistDraft);
+    form.addEventListener('change', persistDraft);
     document.getElementById('btn-clear-draft')?.addEventListener('click', () => { S.clearDraft(draftKey); openProspectModal(existing); });
     document.getElementById('btn-cancel-modal')?.addEventListener('click', closeModal);
 
@@ -1975,11 +2475,22 @@
       return ok;
     };
     document.getElementById('p-nombre').addEventListener('blur', () => validateField('p-nombre', 'f-nombre'));
-    document.getElementById('p-telefono').addEventListener('blur', () => validateField('p-telefono', 'f-telefono'));
+    telInput.addEventListener('blur', () => validateField('p-telefono', 'f-telefono'));
+
+    updateSectionBadges();
+    if (!existing && !data.nombre) {
+      setTimeout(() => document.getElementById('p-nombre')?.focus(), 40);
+    }
 
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (!validateField('p-nombre', 'f-nombre') || !validateField('p-telefono', 'f-telefono')) return;
+      const okNom = validateField('p-nombre', 'f-nombre');
+      const okTel = validateField('p-telefono', 'f-telefono');
+      if (!okNom || !okTel) {
+        if (!okNom) document.getElementById('p-nombre').focus();
+        else telInput.focus();
+        return;
+      }
       const btn = document.getElementById('btn-submit-prospect');
       btn.disabled = true;
       btn.textContent = 'Guardando…';

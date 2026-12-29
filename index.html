@@ -5,8 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>CRM Esphabit · Prospección, Seguimiento y Ventas</title>
   <meta name="description" content="Sistema CRM multi-desarrollo de Esphabit para prospección, seguimiento comercial, citas y control de ventas.">
-  <meta name="theme-color" content="#F5F3EE" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#FFFFFF">
   <meta name="color-scheme" content="light dark">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -17,7 +16,11 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700&family=Work+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./css/styles.css?v=3">
+  <link rel="stylesheet" href="./css/styles.css?v=4">
+  <script>
+    // Aplica el tema guardado antes de pintar, para que no parpadee
+    try { document.documentElement.setAttribute('data-theme', localStorage.getItem('crm_esphabit_theme') || 'light'); } catch (_) {}
+  </script>
 </head>
 <body>
   <a href="#contenido-principal" class="skip-link">Ir al contenido principal</a>
@@ -80,10 +83,10 @@
         </div>
 
         <div class="user-card" id="sidebar-user-card">
-          <div class="user-avatar" id="user-avatar" aria-hidden="true">AG</div>
+          <div class="user-avatar" id="user-avatar" aria-hidden="true">–</div>
           <div class="user-meta">
-            <div class="user-name" id="user-name-label">Dirección General</div>
-            <div class="user-role" id="user-role-label">Dirección / Admin</div>
+            <div class="user-name" id="user-name-label">Sin sesión</div>
+            <div class="user-role" id="user-role-label">Conectando…</div>
           </div>
           <button type="button" class="btn-icon-ghost" id="btn-cambiar-perfil" title="Cambiar perfil de acceso" aria-label="Cambiar perfil de acceso">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3l4 4-4 4"/><path d="M20 7H4"/><path d="M8 21l-4-4 4-4"/><path d="M4 17h16"/></svg>
@@ -111,14 +114,14 @@
           <button type="button" class="btn-icon-ghost" id="btn-sync-now" title="Sincronizar con Google Sheets" aria-label="Sincronizar datos" hidden>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
           </button>
-          <button type="button" class="btn-icon-ghost" id="btn-theme-toggle" title="Cambiar tema claro u oscuro" aria-label="Cambiar tema">
+          <button type="button" class="btn-icon-ghost hide-mobile" id="btn-theme-toggle" title="Cambiar tema claro u oscuro" aria-label="Cambiar tema">
             <svg id="icon-theme-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" hidden><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
             <svg id="icon-theme-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
           </button>
-          <button type="button" class="btn-mobile-profile" id="btn-mobile-profile" aria-label="Perfil activo">
-            <span id="mobile-profile-initials">DG</span>
+          <button type="button" class="btn-mobile-profile" id="btn-mobile-profile" aria-label="Cambiar perfil de acceso">
+            <span id="mobile-profile-initials">–</span>
           </button>
-          <button type="button" class="btn btn-primary" id="btn-nuevo-prospecto">
+          <button type="button" class="btn btn-primary" id="btn-nuevo-prospecto" aria-label="Nuevo prospecto">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             <span>Nuevo prospecto</span>
           </button>
@@ -174,7 +177,7 @@
     <div class="drawer-header">
       <div>
         <span class="drawer-kicker" id="drawer-kicker"></span>
-        <h2 class="drawer-title" id="drawer-title">Detalle</h2>
+        <h2 class="drawer-title" id="drawer-title" tabindex="-1">Detalle</h2>
       </div>
       <button type="button" class="btn-icon-ghost" id="drawer-close" aria-label="Cerrar panel">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -186,8 +189,8 @@
   <!-- Modal genérico (formularios, cambio de perfil, confirmaciones) -->
   <div class="modal-backdrop" id="modal-backdrop" hidden></div>
   <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" hidden>
-    <div class="modal-header">
-      <h2 class="modal-title" id="modal-title">Modal</h2>
+    <div class="modal-header" id="modal-header">
+      <h2 class="modal-title" id="modal-title" tabindex="-1">Modal</h2>
       <button type="button" class="btn-icon-ghost" id="modal-close" aria-label="Cerrar ventana">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
@@ -198,13 +201,14 @@
   <!-- Aviso flotante (Toast con opción Deshacer) -->
   <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="true"></div>
 
-  <script src="./js/demo-data.js?v=3"></script>
-  <script src="./js/store.js?v=3"></script>
-  <script src="./js/app.js?v=3"></script>
+  <script src="./js/demo-data.js?v=4"></script>
+  <script src="./js/store.js?v=4"></script>
+  <script src="./js/app.js?v=4"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        let refreshing = false;
+        // En la primera visita no hay versión anterior: no hace falta recargar
+        let refreshing = !navigator.serviceWorker.controller;
         navigator.serviceWorker.addEventListener('controllerchange', () => {
           if (refreshing) return;
           refreshing = true;

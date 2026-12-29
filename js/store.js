@@ -189,11 +189,16 @@ window.CRMStore = (function () {
 
   // ---- Conexión Google Sheets ----
   async function apiPost(action, payload) {
-    const res = await fetch(state.sheetsUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action, pin: state.sheetsPin, data: payload || {} })
-    });
+    let res;
+    try {
+      res = await fetch(state.sheetsUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action, pin: state.sheetsPin, data: payload || {} })
+      });
+    } catch (_) {
+      throw new Error('Sin conexión: no se guardó. Inténtalo de nuevo.');
+    }
     if (!res.ok) throw new Error(`Error HTTP ${res.status}`);
     const json = await res.json();
     if (!json.ok) throw new Error(json.error || 'La hoja no pudo guardar los cambios.');
@@ -230,7 +235,10 @@ window.CRMStore = (function () {
       localStorage.setItem(KEYS.sheetsPin, state.sheetsPin);
       return true;
     } catch (err) {
-      state.syncError = err.message || 'Sin conexión con Google Sheets.';
+      // «Failed to fetch» y similares: el navegador no llegó a la hoja
+      state.syncError = err instanceof TypeError || err instanceof SyntaxError
+        ? 'No hubo respuesta de Google Sheets. Revisa tu internet y la URL de conexión.'
+        : (err.message || 'Sin conexión con Google Sheets.');
       return false;
     } finally {
       state.syncing = false;
@@ -239,10 +247,19 @@ window.CRMStore = (function () {
   }
 
   async function connectSheets(url, pin) {
+    // Si la URL o el PIN nuevos fallan, se conserva la conexión que ya funcionaba.
+    const prev = { url: state.sheetsUrl, pin: state.sheetsPin, err: state.syncError };
     state.sheetsUrl = String(url || '').trim();
     state.sheetsPin = String(pin || '').trim();
     const ok = await syncFromSheets();
-    if (!ok) throw new Error(state.syncError || 'No se pudo conectar.');
+    if (!ok) {
+      const msg = state.syncError || 'No se pudo conectar.';
+      state.sheetsUrl = prev.url;
+      state.sheetsPin = prev.pin;
+      state.syncError = prev.err;
+      notify();
+      throw new Error(msg);
+    }
     return true;
   }
 
@@ -281,7 +298,8 @@ window.CRMStore = (function () {
 
     if (isCoord(u)) {
       const misIds = getMyAsesores(u.id).map((a) => a.id);
-      if (record.asesor_id && !misIds.includes(record.asesor_id)) {
+      const mismoAsesor = prev && prev.asesor_id === record.asesor_id;
+      if (record.asesor_id && !mismoAsesor && !misIds.includes(record.asesor_id)) {
         throw new Error('Solo puedes asignar prospectos a asesores de tu equipo.');
       }
       if (!prev) record.coordinador_id = u.id;
@@ -696,6 +714,8 @@ window.CRMStore = (function () {
   }
   function applyTheme(theme) {
     document.documentElement.setAttribute('data-theme', theme);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', theme === 'dark' ? '#1B1E22' : '#FFFFFF');
     localStorage.setItem(KEYS.theme, theme);
   }
   function toggleTheme() {
@@ -709,7 +729,7 @@ window.CRMStore = (function () {
     getCatalogo,
     getState: () => state,
     subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
-    init, initTheme, toggleTheme,
+    init, initTheme, applyTheme, toggleTheme,
     isAdmin, isCoord, isAsesor, canEditCriticalStage, canManageSettings, canManageVentas,
     getMyAsesores, getVisibleDesarrollos, getVisibleProspectos, getVisibleVentas,
     syncFromSheets, connectSheets, switchToDemo, setDemoUser, setDevFilter,

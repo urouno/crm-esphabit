@@ -1,11 +1,11 @@
-const CACHE = 'crm-esphabit-v3';
+const CACHE = 'crm-esphabit-v4';
 const ASSETS = [
   './',
   './index.html',
-  './css/styles.css',
-  './js/demo-data.js',
-  './js/store.js',
-  './js/app.js',
+  './css/styles.css?v=3',
+  './js/demo-data.js?v=3',
+  './js/store.js?v=3',
+  './js/app.js?v=3',
   './assets/logo-esphabit.png',
   './assets/icon-192.png',
   './manifest.webmanifest'
@@ -13,7 +13,9 @@ const ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting())
+    caches.open(CACHE)
+      .then((cache) => Promise.all(ASSETS.map((u) => fetch(u, { cache: 'no-cache' }).then((r) => r.ok ? cache.put(u, r) : null).catch(() => null))))
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -32,8 +34,9 @@ self.addEventListener('fetch', (event) => {
   if (url.hostname.includes('script.google.com') || url.hostname.includes('googleusercontent.com')) {
     return;
   }
+  const fetchReq = url.origin === self.location.origin ? new Request(req, { cache: 'no-cache' }) : req;
   event.respondWith(
-    fetch(req)
+    fetch(fetchReq)
       .then((res) => {
         if (res && res.status === 200 && url.origin === self.location.origin) {
           const copy = res.clone();
